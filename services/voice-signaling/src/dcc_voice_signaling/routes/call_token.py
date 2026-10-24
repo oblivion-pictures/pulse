@@ -84,8 +84,14 @@ async def issue_call_token(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, detail="membership check failed"
         )
-    tatbestand = resp.json()
-    room = tatbestand.get("room")
+    # 200 ohne brauchbaren Body ist Schema-Drift des chat-gateway — sauber 502
+    # statt einer geworfenen Ausnahme (Security-Scan 24.10.). Dasselbe gilt für
+    # einen 200-Body, der gar kein JSON-Objekt ist.
+    try:
+        tatbestand = resp.json()
+    except ValueError:
+        tatbestand = None
+    room = tatbestand.get("room") if isinstance(tatbestand, dict) else None
     # Zweite Schranke: ausgestellt wird nur der Raum GENAU dieses Anrufs
     # (Schema ``Anruf.raum()`` im chat-gateway), nie ein Name, den eine Antwort
     # vorgibt.
