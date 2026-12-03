@@ -306,7 +306,11 @@ test('der Lautsprecher-Zwang des Systemanrufs geht nur durch die Regel', () => {
     /static func uebersteuerung\(lautsprecher: Bool, ausgaenge: \[AVAudioSession\.Port\],\s*eingaenge: \[AVAudioSession\.Port\]\) -> AVAudioSession\.PortOverride\? \{/
   );
   assert.match(sitzung, /return aufLautsprecher \? nil : \.speaker/);
-  assert.match(sitzung, /return aufLautsprecher \? \.none : nil/);
+  // Das Aufheben AUSGESCHRIEBEN: Ein nacktes `.none` las der Compiler als
+  // `Optional.none` („nichts tun"), und der Zwang blieb stehen — so war es in
+  // Bau 36.1 (03.12.2026).
+  assert.match(sitzung, /return aufLautsprecher \? AVAudioSession\.PortOverride\.none : nil/);
+  assert.doesNotMatch(sitzung, /\? \.none : nil/);
   // … nie mehr direkt aus dem Wunsch, in keiner der beiden Dateien.
   assert.doesNotMatch(sitzung, /overrideOutputAudioPort\(\s*lautsprecher \? \.speaker/);
   assert.doesNotMatch(huelle('SpracheSystemanruf.swift'), /overrideOutputAudioPort\(/);
