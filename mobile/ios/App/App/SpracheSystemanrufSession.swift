@@ -193,7 +193,10 @@ extension SpracheSystemanruf {
         if sollZwingen(lautsprecher: lautsprecher, ausgaenge: ausgaenge, eingaenge: eingaenge) {
             return aufLautsprecher ? nil : .speaker
         }
-        return aufLautsprecher ? .none : nil
+        // `AVAudioSession.PortOverride.none` AUSGESCHRIEBEN: Ein nacktes `.none`
+        // liest Swift hier als `Optional.none` — also „nichts tun" —, und der
+        // Zwang bliebe stehen (Bau 36.1, 03.12.2026: Warnung des Compilers).
+        return aufLautsprecher ? AVAudioSession.PortOverride.none : nil
     }
 
     /// Weder Lautsprecher noch Hörmuschel — also alles, was auswärts spielt.
