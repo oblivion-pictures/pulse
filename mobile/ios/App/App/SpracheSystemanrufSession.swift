@@ -111,14 +111,102 @@ extension SpracheSystemanruf {
         }
     }
 
+    /// Aus dem Routen-Beobachter des Kanals (`SpracheRaumSession.swift`):
+    /// Ein Kopfhörer kam oder ging, das Auto verband sich — der Zwang folgt
+    /// der Route, nach dem Wunsch, der im Kanal gilt.
+    func routeGewechselt() {
+        ausgabe(lautsprecher: AudioManager.shared.isSpeakerOutputPreferred)
+    }
+
+    /// Die Übersteuerung nach der Regel stellen — und nur, wenn die Route
+    /// nicht schon so steht (`uebersteuerung`). Auf dem Hauptthread.
     static func ausgabeAnwenden(lautsprecher: Bool) {
+        let s = AVAudioSession.sharedInstance()
+        guard let wert = uebersteuerung(lautsprecher: lautsprecher,
+                                        ausgaenge: s.currentRoute.outputs.map(\.portType),
+                                        eingaenge: (s.availableInputs ?? []).map(\.portType))
+        else { return }
+        NSLog("[PulseSprache] Systemanruf: Ausgabe %@",
+              wert == .speaker ? "Lautsprecher erzwungen" : "Systemwahl")
         do {
-            try AVAudioSession.sharedInstance().overrideOutputAudioPort(
-                lautsprecher ? .speaker : .none)
+            try s.overrideOutputAudioPort(wert)
         } catch {
             NSLog("[PulseSprache] Systemanruf: Ausgabe stellen fehlgeschlagen: %@",
                 error.localizedDescription)
         }
+    }
+
+    /// **Den Lautsprecher erzwingen — aber nur, wo es ihn zu erzwingen gibt:
+    /// an den eingebauten Ausgängen.** Die Regel ohne Seiteneffekt; `true` =
+    /// Zwang.
+    ///
+    /// **Der Befund, gegen den das steht** (03.12.2026, am Gerät): Mit
+    /// AirPods kam der Kanal über den Lautsprecher; „Hörmuschel" wählen nahm
+    /// den Zwang weg, und der Ton sprang in die AirPods.
+    ///
+    /// `overrideOutputAudioPort(.speaker)` heisst nicht „Lautsprecher statt
+    /// Hörmuschel" — das ist `.defaultToSpeaker`, und das weicht jedem
+    /// Kopfhörer (Apple: „routes to the speaker rather than the receiver if
+    /// no other accessory such as headphones are in use"). Es heisst
+    /// „Lautsprecher UND iPhone-Mikrofon, unachtet anderer Einstellungen".
+    /// `isSpeakerOutputPreferred` des SDK aber meint nur das Erstere, und
+    /// seine Vorgabe ist `true`. So wurde aus „Lautsprecher bevorzugt" bei
+    /// JEDEM Beitritt der Zwang, und der Hinweistext der Einstellung
+    /// („Mit Bluetooth-Kopfhörern gilt dann Telefonqualität") versprach etwas,
+    /// das der Weg nicht hielt.
+    ///
+    /// Deshalb:
+    /// - **Ein externer Ausgang in der Route gewinnt immer** — Bluetooth,
+    ///   Kabel, Auto, AirPlay, und jeder Typ, den es heute noch nicht gibt.
+    /// - **Steht der Zwang, zeigt die Route den Lautsprecher**, auch wenn
+    ///   gerade ein Headset dazukam. Darum zählt auch dessen Eingang: Ein
+    ///   verbundenes Headset oder Auto (an den wählbaren Eingängen erkannt)
+    ///   nimmt den Zwang weg, und iOS leitet auf es um.
+    /// - **Kein bekannter Ausgang** (mitten in einem Wechsel): nicht
+    ///   eingreifen. Der Wechsel endet mit einer Meldung, und die wertet neu.
+    /// - „Hörmuschel" zwingt nie.
+    ///
+    /// Dieselbe Regel gilt im Kanal-Weg des SDK von selbst (dort setzt das
+    /// SDK nur `.defaultToSpeaker`); hier gleicht sie den Systemanruf an.
+    static func sollZwingen(lautsprecher: Bool, ausgaenge: [AVAudioSession.Port],
+                            eingaenge: [AVAudioSession.Port]) -> Bool {
+        guard lautsprecher, !ausgaenge.isEmpty else { return false }
+        return !ausgaenge.contains { auswaerts($0) } && !eingaenge.contains { headset($0) }
+    }
+
+    /// Was JETZT zu stellen ist — `nil`, wenn die Route schon stimmt. Die
+    /// Regel ohne Seiteneffekt, wie `sollZwingen`.
+    ///
+    /// **Warum nicht einfach nach jedem Routenwechsel stellen.** Das Stellen
+    /// löst selbst einen Routenwechsel aus, und der Beobachter des Kanals
+    /// wertet neu — zwei, die einander anstossen. Also wird nur gestellt, was
+    /// die Route WIRKLICH ändert: Der Zwang nur, wenn sie nicht schon den
+    /// Lautsprecher zeigt; die Systemwahl nur, wenn sie ihn zeigt (sonst
+    /// steht kein Zwang, den es aufzuheben galt). Nach der Änderung meldet
+    /// iOS den Wechsel, die Regel findet den Zustand vor, den sie wollte,
+    /// und stellt nichts mehr. Ein Zustand, der stimmt, bleibt in Ruhe —
+    /// auch nach einer Unterbrechung, deren Ende die Route wechselt: Dann
+    /// stimmt er womöglich nicht mehr, und gerade dann wird neu gestellt.
+    static func uebersteuerung(lautsprecher: Bool, ausgaenge: [AVAudioSession.Port],
+                               eingaenge: [AVAudioSession.Port]) -> AVAudioSession.PortOverride? {
+        let aufLautsprecher = ausgaenge.contains(AVAudioSession.Port.builtInSpeaker)
+        if sollZwingen(lautsprecher: lautsprecher, ausgaenge: ausgaenge, eingaenge: eingaenge) {
+            return aufLautsprecher ? nil : .speaker
+        }
+        return aufLautsprecher ? .none : nil
+    }
+
+    /// Weder Lautsprecher noch Hörmuschel — also alles, was auswärts spielt.
+    private static func auswaerts(_ port: AVAudioSession.Port) -> Bool {
+        port != .builtInSpeaker && port != .builtInReceiver
+    }
+
+    /// Ein Eingang, der zu einem Headset oder Auto gehört. Bluetooth am Namen
+    /// statt an einer Liste: die Route meldet unter iOS 26/27 Typen, die es
+    /// früher nicht gab, und alle beginnen so (`FunkLage.lesen`).
+    private static func headset(_ port: AVAudioSession.Port) -> Bool {
+        if port.rawValue.hasPrefix("Bluetooth") { return true }
+        return [AVAudioSession.Port.headsetMic, .usbAudio, .carAudio].contains(port)
     }
 
     // MARK: - Rückgabe

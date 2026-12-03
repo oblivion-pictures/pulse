@@ -269,3 +269,136 @@ test('das Aufräumen des Raums beendet den Systemanruf', () => {
   // Die Funktion steht nur noch einmal — wo sie hingezogen ist.
   assert.ok(!huelle('SpracheRaum.swift').includes('func raumLoesen('));
 });
+
+test('der Lautsprecher-Zwang des Systemanrufs geht nur durch die Regel', () => {
+  // Befund 03.12.2026, am Gerät: Mit AirPods kam der Kanal über den
+  // Lautsprecher; „Hörmuschel" wählen ließ den Ton in die AirPods springen.
+  // Die Übernahme setzte `isSpeakerOutputPreferred` (Vorgabe des SDK: true)
+  // als Zwang — aus „Lautsprecher statt Hörmuschel" wurde „Lautsprecher,
+  // egal was", und das schlägt jeden Kopfhörer.
+  const sitzung = huelle('SpracheSystemanrufSession.swift');
+  // Die Regel steht einmal, ohne Seiteneffekt …
+  assert.match(
+    sitzung,
+    /static func sollZwingen\(\s*lautsprecher: Bool, ausgaenge: \[AVAudioSession\.Port\],\s*eingaenge: \[AVAudioSession\.Port\]\) -> Bool \{/
+  );
+  // … zwingt nie bei „Hörmuschel" oder ohne bekannten Ausgang …
+  assert.match(sitzung, /guard lautsprecher, !ausgaenge\.isEmpty else \{ return false \}/);
+  // … und nicht neben einem externen Ausgang oder einem verbundenen Headset.
+  assert.match(
+    sitzung,
+    /return !ausgaenge\.contains \{ auswaerts\(\$0\) \} && !eingaenge\.contains \{ headset\(\$0\) \}/
+  );
+  assert.match(sitzung, /port != \.builtInSpeaker && port != \.builtInReceiver/);
+  assert.match(sitzung, /port\.rawValue\.hasPrefix\("Bluetooth"\)/);
+  // Die Übersteuerung kommt nur noch aus der Regel — und nur, wenn sie die
+  // Route wirklich ändert (`uebersteuerung`: sonst stießen Stellen und
+  // Routenwechsel einander an) …
+  const anwenden = sitzung.slice(
+    sitzung.indexOf('static func ausgabeAnwenden('),
+    sitzung.indexOf('static func sollZwingen(')
+  );
+  assert.match(anwenden, /guard let wert = uebersteuerung\(/);
+  assert.match(anwenden, /else \{ return \}/);
+  assert.match(anwenden, /try s\.overrideOutputAudioPort\(wert\)/);
+  assert.match(
+    sitzung,
+    /static func uebersteuerung\(lautsprecher: Bool, ausgaenge: \[AVAudioSession\.Port\],\s*eingaenge: \[AVAudioSession\.Port\]\) -> AVAudioSession\.PortOverride\? \{/
+  );
+  assert.match(sitzung, /return aufLautsprecher \? nil : \.speaker/);
+  assert.match(sitzung, /return aufLautsprecher \? \.none : nil/);
+  // … nie mehr direkt aus dem Wunsch, in keiner der beiden Dateien.
+  assert.doesNotMatch(sitzung, /overrideOutputAudioPort\(\s*lautsprecher \? \.speaker/);
+  assert.doesNotMatch(huelle('SpracheSystemanruf.swift'), /overrideOutputAudioPort\(/);
+});
+
+test('die Regel des Systemanrufs: die Tabelle, der sie folgen muss', () => {
+  // Zwilling der Swift-Regel `sollZwingen`, als Tabelle gelesen. Er ist nicht
+  // der Beweis — auf dieser Maschine gibt es keinen Swift-Übersetzer —, er
+  // hält fest, was die Regel am Gerät zu tun hat. Die Zeilen oben binden die
+  // Fassung im Quelltext.
+  const sollZwingen = (lautsprecher: boolean, ausgaenge: string[], eingaenge: string[]): boolean => {
+    if (!lautsprecher || ausgaenge.length === 0) return false;
+    const extern = (p: string) => p !== 'Speaker' && p !== 'Receiver';
+    const headset = (p: string) =>
+      p.startsWith('Bluetooth') || ['HeadsetMic', 'USBAudio', 'CarAudio'].includes(p);
+    return !ausgaenge.some(extern) && !eingaenge.some(headset);
+  };
+  const tabelle: [string, boolean, string[], string[], boolean][] = [
+    // Ohne Kopfhörer: Lautsprecher, wie im Kanal ohne Systemanruf — und zurück
+    // darauf, wenn die AirPods wieder weg sind.
+    ['Lautsprecher allein', true, ['Speaker'], ['BuiltInMic'], true],
+    ['Hörmuschel allein (AirPods gerade raus)', true, ['Receiver'], ['BuiltInMic'], true],
+    // AirPods beim Beitritt — der Befund vom 03.12.2026.
+    ['AirPods in der Route', true, ['BluetoothHFP'], ['BuiltInMic', 'BluetoothHFP'], false],
+    // AirPods kommen mitten im Kanal: Der Zwang steht noch, die Route zeigt
+    // den Lautsprecher — das Headset ist nur an den Eingängen zu sehen.
+    ['AirPods nur an den Eingängen', true, ['Speaker'], ['BuiltInMic', 'BluetoothHFP'], false],
+    ['Kabel', true, ['Headphones'], ['HeadsetMic'], false],
+    ['Auto', true, ['CarAudio'], ['CarAudio'], false],
+    // Ein Typ, den es heute nicht gibt — Bluetooth am Namen.
+    ['unbekannter Bluetooth-Typ', true, ['BluetoothIrgendwas'], ['BuiltInMic'], false],
+    // Mitten in einem Wechsel ist kein Ausgang bekannt: nicht eingreifen.
+    ['kein Ausgang bekannt', true, [], ['BuiltInMic'], false],
+    // „Hörmuschel" zwingt nie.
+    ['Wunsch Hörmuschel', false, ['Speaker'], ['BuiltInMic'], false]
+  ];
+  for (const [fall, lautsprecher, ausgaenge, eingaenge, erwartet] of tabelle) {
+    assert.equal(sollZwingen(lautsprecher, ausgaenge, eingaenge), erwartet, fall);
+  }
+});
+
+test('die Regel des Systemanrufs stellt nur, was die Route wirklich ändert', () => {
+  // Zwilling von `uebersteuerung`. Das Stellen löst einen Routenwechsel aus,
+  // und der wertet neu: Was schon stimmt, muss in Ruhe bleiben, sonst treiben
+  // sich beide gegenseitig an.
+  const sollZwingen = (lautsprecher: boolean, ausgaenge: string[], eingaenge: string[]): boolean => {
+    if (!lautsprecher || ausgaenge.length === 0) return false;
+    const extern = (p: string) => p !== 'Speaker' && p !== 'Receiver';
+    const headset = (p: string) =>
+      p.startsWith('Bluetooth') || ['HeadsetMic', 'USBAudio', 'CarAudio'].includes(p);
+    return !ausgaenge.some(extern) && !eingaenge.some(headset);
+  };
+  const uebersteuerung = (
+    lautsprecher: boolean,
+    ausgaenge: string[],
+    eingaenge: string[]
+  ): 'speaker' | 'none' | null => {
+    const aufLautsprecher = ausgaenge.includes('Speaker');
+    if (sollZwingen(lautsprecher, ausgaenge, eingaenge)) return aufLautsprecher ? null : 'speaker';
+    return aufLautsprecher ? 'none' : null;
+  };
+  const tabelle: [string, boolean, string[], string[], 'speaker' | 'none' | null][] = [
+    // Der Befund: AirPods verbunden, der Zwang steht noch.
+    ['AirPods beim Beitritt, Zwang steht', true, ['Speaker'], ['BuiltInMic', 'BluetoothHFP'], 'none'],
+    ['AirPods in der Route: in Ruhe', true, ['BluetoothHFP'], ['BuiltInMic', 'BluetoothHFP'], null],
+    // Ohne Kopfhörer: Zwang, sobald die Route die Hörmuschel zeigt — beim
+    // Beitritt und wieder, wenn die AirPods raus sind.
+    ['Hörmuschel, Wunsch Lautsprecher', true, ['Receiver'], ['BuiltInMic'], 'speaker'],
+    ['Lautsprecher, in Ruhe', true, ['Speaker'], ['BuiltInMic'], null],
+    // „Hörmuschel" hebt einen stehenden Zwang auf.
+    ['Wunsch Hörmuschel, Zwang steht', false, ['Speaker'], ['BuiltInMic'], 'none'],
+    ['Wunsch Hörmuschel, in Ruhe', false, ['Receiver'], ['BuiltInMic'], null],
+    // Mitten in einem Wechsel ist kein Ausgang bekannt: nicht eingreifen.
+    ['kein Ausgang bekannt', true, [], ['BuiltInMic'], null]
+  ];
+  for (const [fall, lautsprecher, ausgaenge, eingaenge, erwartet] of tabelle) {
+    assert.equal(uebersteuerung(lautsprecher, ausgaenge, eingaenge), erwartet, fall);
+  }
+});
+
+test('der Routen-Beobachter des Kanals lässt den Zwang folgen', () => {
+  // Kopfhörer kommen oder gehen, während der Systemanruf führt: ohne den
+  // Anstoß bliebe es beim Stand der Aktivierung.
+  const sitzung = huelle('SpracheSystemanrufSession.swift');
+  assert.match(
+    sitzung,
+    /func routeGewechselt\(\) \{\s*ausgabe\(lautsprecher: AudioManager\.shared\.isSpeakerOutputPreferred\)\s*\}/
+  );
+  const raum = huelle('SpracheRaumSession.swift');
+  const beobachter = raum.slice(
+    raum.indexOf('forName: AVAudioSession.routeChangeNotification'),
+    raum.indexOf('if raum != nil {')
+  );
+  assert.match(beobachter, /SpracheSystemanruf\.geteilt\.routeGewechselt\(\)/);
+});

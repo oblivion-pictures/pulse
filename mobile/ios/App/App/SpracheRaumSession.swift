@@ -3,10 +3,12 @@ import LiveKit
 import UIKit
 
 /// Was die Audio-Session der Hülle tut, während der Raum steht — beobachtet,
-/// nicht gesteuert; einzige Ausnahme unter den Beobachtern ist der
+/// nicht gesteuert; Ausnahmen unter den Beobachtern sind der
 /// Ausgabe-Schalter (`ausgabe`), der zur Route gehört, die der
-/// Routen-Beobachter meldet. Seit dem Systemanruf steht hier zusätzlich das
-/// Aufräumen (`raumLoesen`), s. unten.
+/// Routen-Beobachter meldet, und dessen Anstoss an den Systemanruf (seit dem
+/// 03.12.2026, `routeGewechselt`: der Lautsprecher-Zwang folgt der Route).
+/// Seit dem Systemanruf steht hier zusätzlich das Aufräumen (`raumLoesen`),
+/// s. unten.
 ///
 /// **Warum eine eigene Datei.** Die Beobachter hier stossen nur an — was sie
 /// anstossen, entscheidet der Mikrofon-Wächter (`SpracheMikroWache.swift`).
@@ -40,6 +42,12 @@ extension SpracheRaum {
                   AVAudioSession.sharedInstance().mode.rawValue,
                   AVAudioSession.sharedInstance().categoryOptions.rawValue,
                   funkFelder().map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " "))
+            // Führt der Systemanruf, hängt die Ausgabe an der Route: Ein
+            // Kopfhörer kommt oder geht, und der Lautsprecher-Zwang folgt
+            // (`SpracheSystemanrufSession.swift::routeGewechselt`). Vor der
+            // Frage nach dem Raum: Der Anruf aktiviert die Session, bevor der
+            // Raum steht, und der erste Wechsel der Route fällt genau dorthin.
+            SpracheSystemanruf.geteilt.routeGewechselt()
             // Kopfhörer rein/raus, und jeder Kategoriewechsel (auch der
             // eigene): der Bluetooth-Weg folgt der Route (`SpracheFunkHq`).
             if raum != nil {
