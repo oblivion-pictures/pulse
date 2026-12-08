@@ -40,6 +40,7 @@ from dcc_chat_gateway.models.channels import (
     Channel,
     DirectMessageChannel,
     DmLesestand,
+    KanalLesestand,
 )
 from dcc_chat_gateway.models.devices import (
     DEVICE_NAME_MAX_LEN,
@@ -157,6 +158,7 @@ __all__ = [
     "GuildSoundOverride",
     "InstanceMember",
     "InstancePluginAllowlist",
+    "KanalLesestand",
     "Kopplung",
     "MemberRole",
     "Message",

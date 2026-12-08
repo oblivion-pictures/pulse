@@ -68,11 +68,14 @@
     source: WatchSourceTwitch | WatchSourceTwitchLive;
     /** Start playing immediately (mount-time only) — see YouTubePlayer. */
     autoplay?: boolean;
+    /** Twitchs eigene Player-Leiste anzeigen (mount-time only). Am Desktop
+     *  standardmäßig an; am Handy aus, dort übernimmt TileMobilSteuerung. */
+    controls?: boolean;
     onReady?: (handle: PlayerHandle) => void;
     onEvent?: (e: PlayerEvent) => void;
   }
 
-  let { source, autoplay = false, onReady, onEvent }: Props = $props();
+  let { source, autoplay = false, controls = true, onReady, onEvent }: Props = $props();
 
   let mount = $state<HTMLDivElement | undefined>();
   const elementId = `twitch-player-${Math.random().toString(36).slice(2)}`;
@@ -81,6 +84,7 @@
   $effect(() => {
     if (!mount) return;
     const startPlaying = untrack(() => autoplay); // mount-time only
+    const showControls = untrack(() => controls); // mount-time only
     let player: TwitchPlayer | undefined;
     let disposed = false;
 
@@ -91,7 +95,8 @@
         width: '100%',
         height: '100%',
         autoplay: startPlaying,
-        muted: false
+        muted: false,
+        controls: showControls
       };
       if (source.type === 'twitch_live') options.channel = source.channel;
       else {

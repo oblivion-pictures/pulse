@@ -34,6 +34,7 @@ from dcc_chat_gateway.models import (
     Channel,
     DirectMessageChannel,
     GruppenLesestand,
+    KanalLesestand,
     PrivateGroupMember,
     UserPrivacy,
     Zustellstand,
@@ -253,10 +254,11 @@ async def _noch_gueltige_paare(
 
 
 async def kanaele_loeschen(session, kanal_ids: Iterable[int]) -> None:
-    """Zustellstände gelöschter DMs/Gruppen (kein Fremdschlüssel, s. oben)."""
+    """Zustell- und Kanal-Lesestände gelöschter Kanäle/DMs/Gruppen räumen."""
     ids = list(kanal_ids)
     if ids:
         await session.execute(sa_delete(Zustellstand).where(Zustellstand.channel_id.in_(ids)))
+        await session.execute(sa_delete(KanalLesestand).where(KanalLesestand.channel_id.in_(ids)))
 
 
 async def mitglied_loeschen(session, gruppe_id: int, user_id: int) -> None:
@@ -280,8 +282,9 @@ async def mitglied_loeschen(session, gruppe_id: int, user_id: int) -> None:
 
 async def konto_loeschen(session, user_id: int) -> None:
     """Konto-Purge: jede Zeile, in der das Konto vorkommt. ``dm_lesestand``
-    räumt die DM-Kaskade, ``gruppen_lesestand`` hätte ohne diese Zeile die
-    Lesestände eines gelöschten Kontos in fortbestehenden Gruppen behalten."""
+    räumt die DM-Kaskade, ``gruppen_lesestand`` und ``kanal_lesestand``
+    hätten ohne diese Zeilen die Lesestände eines gelöschten Kontos in
+    fortbestehenden Gruppen/Kanälen behalten."""
     await session.execute(
         sa_delete(Zustellstand).where(
             or_(
@@ -291,3 +294,4 @@ async def konto_loeschen(session, user_id: int) -> None:
         )
     )
     await session.execute(sa_delete(GruppenLesestand).where(GruppenLesestand.user_id == user_id))
+    await session.execute(sa_delete(KanalLesestand).where(KanalLesestand.user_id == user_id))

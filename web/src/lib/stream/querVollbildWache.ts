@@ -25,6 +25,9 @@ export interface QuerVollbildKachel {
   imEigenen(): boolean;
   /** Den gemerkten Stand des echten Vollbilds überschreiben. */
   echt(an: boolean): void;
+  /** True, wenn das laufende Vollbild manuell über den Vollbild-Knopf
+   *  betreten wurde — dann schließt das Zurückdrehen auf Hochformat es nicht. */
+  istManuell?: () => boolean;
 }
 
 /**
@@ -69,15 +72,23 @@ export function querVollbildBeobachten(id: string, kachel: QuerVollbildKachel): 
   const ziel = zielFuer(kachel);
   querKacheln.anmelden(id);
   const verlauf = new QuerVerlauf(jetztQuer());
+  let autoVollbild = false;
   const pruefen = () => {
+    const imVollbild = ziel.imVollbild();
+    if (!imVollbild) autoVollbild = false;
     const aktion = verlauf.schritt({
       quer: jetztQuer(),
-      imVollbild: ziel.imVollbild(),
+      imVollbild,
       ziel: querKacheln.istZiel(id),
       eingabeFokussiert: istEingabe(document.activeElement as HTMLInputElement | null)
     });
-    if (aktion === 'betreten') ziel.betreten();
-    else if (aktion === 'verlassen') ziel.verlassen();
+    if (aktion === 'betreten') {
+      autoVollbild = true;
+      ziel.betreten();
+    } else if (aktion === 'verlassen' && autoVollbild && !kachel.istManuell?.()) {
+      autoVollbild = false;
+      ziel.verlassen();
+    }
   };
   // Drei Quellen für denselben Wechsel: welche zuerst kommt und ob die Masse
   // dann schon stehen, ist nicht festgelegt. `schritt` handelt nur beim
@@ -86,7 +97,10 @@ export function querVollbildBeobachten(id: string, kachel: QuerVollbildKachel): 
   screen.orientation?.addEventListener('change', pruefen);
   fenster.addEventListener('change', pruefen);
   window.addEventListener('resize', pruefen);
-  const abVollbild = aufVollbildWechsel(() => verlauf.abgleichen(jetztQuer()));
+  const abVollbild = aufVollbildWechsel((an) => {
+    if (!an && !kachel.imEigenen()) autoVollbild = false;
+    verlauf.abgleichen(jetztQuer());
+  });
   return () => {
     screen.orientation?.removeEventListener('change', pruefen);
     fenster.removeEventListener('change', pruefen);

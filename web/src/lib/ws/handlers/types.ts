@@ -107,6 +107,9 @@ export type ReadyEvent = {
   /** Instanzweiter Anzeigename (vom Server-Admin gesetzt); null/absent = keiner. */
   instance_name?: string | null;
   guilds: ReadyGuild[];
+  /** Gespeicherte eigene Lesestände für Server-Kanäle (channel_id →
+   *  last_read_message_id, Migration 0111). Optional für ältere Server. */
+  channel_read_states?: Record<string, string>;
   dm_channels?: DMChannel[];
   voice_states?: VoiceChannelState[];
   stream_states?: StreamChannelState[];

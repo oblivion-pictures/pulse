@@ -19,6 +19,7 @@ import { serversStore } from '$lib/api/servers.svelte';
 import { messages } from '$lib/stores/messages.svelte';
 import { channelPermissions } from '$lib/stores/channelPermissions.svelte';
 import { readState } from '$lib/stores/readState.svelte';
+import { lesestandErneutMelden } from '$lib/api/lesestand';
 import { chatApi } from '$lib/api/chat';
 import { gateway } from '$lib/ws/connection';
 import { voice } from '$lib/voice/livekit.svelte';
@@ -156,6 +157,7 @@ export function erstelleKanalWechsel() {
         const latestSeen = loaded[loaded.length - 1]?.id;
         if (latestSeen) readState.recordSeen(target, latestSeen);
         readState.markRead(target);
+        lesestandErneutMelden(target);
       }
       // Record prevChannel only after the whole operation succeeded.
       untrack(() => (prevChannel = target!));

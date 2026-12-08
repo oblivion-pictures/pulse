@@ -35,6 +35,7 @@
   import PauseIcon from '@lucide/svelte/icons/pause';
   import PlayIcon from '@lucide/svelte/icons/play';
   import MaximizeIcon from '@lucide/svelte/icons/maximize';
+  import MinimizeIcon from '@lucide/svelte/icons/minimize';
   import MinusIcon from '@lucide/svelte/icons/minus';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import Volume2Icon from '@lucide/svelte/icons/volume-2';
@@ -203,73 +204,76 @@
   </div>
 {/if}
 
-<!-- Unten rechts: Play/Pause, Einstellungen (Zahnrad, Nutzerwunsch
-     2026-10-19: „neben dem Vollbild") und Vollbild — ein Cluster, ein
-     Abstand. Im Vollbild selbst führt der Pfeil oben links hinaus, hier
-     bleibt der Vollbild-Knopf ohne Aufgabe; Play und Zahnrad zeigen dann
-     weiter (faden mit dem HUD, der Klick-Fänger im Vollbild lässt die Taps
-     auf die Fläche kommen). -->
-{#if onTogglePlay || onToggleSettings || !isFullscreen}
-  <div
-    class="absolute bottom-2 z-20 flex items-center gap-2 {untenKlasse} {fadeClass}"
-    style="right: calc(0.5rem + {seiteRechts})"
-  >
-    {#if onTogglePlay}
-      <button
-        type="button"
-        class="{RUND}"
-        onclick={onTogglePlay}
-        aria-label={spielt ? m.tile_shell_pause() : m.tile_shell_play()}
-        data-pip-hide
-        data-testid={`${testidPrefix}-play-float`}
-      >
-        {#if spielt}
-          <PauseIcon class="size-5" />
-        {:else}
-          <PlayIcon class="size-5" />
-        {/if}
-      </button>
-    {/if}
-    {#if onToggleSettings}
-      <button
-        type="button"
-        class="{RUND} {settingsOpen ? '!text-primary' : ''}"
-        onclick={onToggleSettings}
-        aria-label={settingsOpen ? m.tile_shell_settings_close() : m.tile_shell_settings_open()}
-        data-pip-hide
-        data-testid={`${testidPrefix}-settings-float`}
-      >
-        <SettingsIcon class="size-5" />
-      </button>
-    {/if}
-    {#if !isFullscreen}
-      <button
-        type="button"
-        class="{RUND}"
-        onclick={onToggleFullscreen}
-        aria-label={m.tile_shell_fullscreen_enter()}
-        data-pip-hide
-        data-testid={`${testidPrefix}-fullscreen-float`}
-      >
-        <MaximizeIcon class="size-5" />
-      </button>
-    {/if}
-  </div>
-{/if}
-
-<!-- Mitte: großes Play, solange pausiert — der auffällige Weg zurück in die
-     Wiedergabe (Nutzerwunsch 2026-10-19: „in der Mitte und unten rechts Play
-     klicken"). Fadet NICHT: ein pausiertes Bild ohne Angebot bleibt pausiert. -->
-{#if !spielt && onTogglePlay}
+<!-- Unten rechts: Play/Pause, Einstellungen (Zahnrad) und Vollbild rein/raus
+     — ein Cluster, ein Abstand. Auf z-30 wie alle übrigen Ecken, damit die
+     flächige Pause-Zone (z-10) keinen Knopf überdeckt. -->
+<div
+  class="absolute bottom-2 z-30 flex items-center gap-2 {untenKlasse} {fadeClass}"
+  style="right: calc(0.5rem + {seiteRechts})"
+>
+  {#if onTogglePlay}
+    <button
+      type="button"
+      class="{RUND}"
+      onclick={onTogglePlay}
+      aria-label={spielt ? m.tile_shell_pause() : m.tile_shell_play()}
+      data-pip-hide
+      data-testid={`${testidPrefix}-play-float`}
+    >
+      {#if spielt}
+        <PauseIcon class="size-5" />
+      {:else}
+        <PlayIcon class="size-5" />
+      {/if}
+    </button>
+  {/if}
+  {#if onToggleSettings}
+    <button
+      type="button"
+      class="{RUND} {settingsOpen ? '!text-primary' : ''}"
+      onclick={onToggleSettings}
+      aria-label={settingsOpen ? m.tile_shell_settings_close() : m.tile_shell_settings_open()}
+      data-pip-hide
+      data-testid={`${testidPrefix}-settings-float`}
+    >
+      <SettingsIcon class="size-5" />
+    </button>
+  {/if}
   <button
     type="button"
-    class="absolute top-1/2 left-1/2 z-40 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80"
+    class="{RUND}"
+    onclick={onToggleFullscreen}
+    aria-label={isFullscreen ? m.tile_shell_fullscreen_exit() : m.tile_shell_fullscreen_enter()}
+    data-pip-hide
+    data-testid={`${testidPrefix}-fullscreen-float`}
+  >
+    {#if isFullscreen}
+      <MinimizeIcon class="size-5" />
+    {:else}
+      <MaximizeIcon class="size-5" />
+    {/if}
+  </button>
+</div>
+
+<!-- Mitte: großes Play, solange pausiert (nur Watch-Party, ausgeblendet bei
+     offenem Chat/Einstellungen/Warteschlange). Liegt bewusst auf z-10 UNTER
+     den Eck-Knöpfen (z-30) und Seiten-Overlays (z-20): ein Tipp auf die freie
+     Bildfläche startet sofort wieder, ohne Vollbild-Ausstieg oder Schließen
+     zu blockieren. -->
+{#if !spielt && onTogglePlay && !chatOpen && !settingsOpen && !queueOpen}
+  <button
+    type="button"
+    class="absolute inset-0 z-10 flex items-center justify-center bg-black/20"
     onclick={onTogglePlay}
     aria-label={m.tile_shell_play()}
     data-pip-hide
     data-testid={`${testidPrefix}-play-center`}
   >
-    <PlayIcon class="size-8" />
+    <span
+      class="flex size-16 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-colors hover:bg-black/85"
+    >
+      <PlayIcon class="size-8" />
+    </span>
   </button>
 {/if}
 

@@ -266,10 +266,15 @@ class ReadState {
    *  auch die Lese-Haken (`beimLesen`) die zugestellten Meldungen weg —
    *  gelesen am Rechner heisst: keine Meldung mehr am Handy. */
   seedOwnLesestand(channelId: string, messageId: string): void {
-    this.lastReadByChannel = {
-      ...this.lastReadByChannel,
-      [channelId]: vorwaertsMerge(this.lastReadByChannel[channelId], messageId)
-    };
+    const prev = this.lastReadByChannel[channelId];
+    const next = vorwaertsMerge(prev, messageId);
+    if (next !== prev) {
+      this.lastReadByChannel = {
+        ...this.lastReadByChannel,
+        [channelId]: next
+      };
+      this.persistLetztenStand();
+    }
     const gezaehltBis = this.unreadBisByChannel[channelId];
     const bisGezaehlt = !!gezaehltBis && istGelesenBis(messageId, gezaehltBis) === true;
     if (bisGezaehlt) {

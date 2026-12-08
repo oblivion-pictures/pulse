@@ -44,10 +44,20 @@ public class VoicePlugin extends Plugin {
         }
         boolean echoCancellation = Boolean.TRUE.equals(call.getBoolean("echoCancellation", false));
         boolean noiseSuppression = Boolean.TRUE.equals(call.getBoolean("noiseSuppression", false));
+        boolean enableMic = Boolean.TRUE.equals(call.getBoolean("enableMic", false))
+                && getPermissionState("microphone") == PermissionState.GRANTED;
         String tag = call.getString("tag", "");
         VoiceEngine.join(getContext().getApplicationContext(), wsUrl, token,
                 echoCancellation, noiseSuppression, tag != null ? tag : "",
-                joinId(call), abschluss(call));
+                joinId(call), enableMic, (error, micStarted) -> {
+                    if (error == null) {
+                        JSObject ret = new JSObject();
+                        ret.put("micStarted", micStarted);
+                        call.resolve(ret);
+                    } else {
+                        call.reject(error);
+                    }
+                });
     }
 
     /**
@@ -89,7 +99,8 @@ public class VoicePlugin extends Plugin {
 
     private void enableMic(PluginCall call) {
         boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
-        VoiceEngine.setMicEnabled(on, abschluss(call));
+        boolean hardStop = Boolean.TRUE.equals(call.getBoolean("hardStop", true));
+        VoiceEngine.setMicEnabled(on, hardStop, abschluss(call));
     }
 
     /** Engine-Rückruf → Bridge: null löst auf, sonst Ablehnung mit der Meldung. */

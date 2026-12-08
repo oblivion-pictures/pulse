@@ -54,13 +54,14 @@ interface NativeVoicePlugin {
     noiseSuppression: boolean;
     tag: string;
     joinId: number;
-  }): Promise<void>;
+    enableMic?: boolean;
+  }): Promise<{ micStarted?: boolean } | void>;
   /** Mit `joinId`: nur beenden, wenn der laufende Raum zu diesem Join gehört
    *  (ein überholter Join reisst sonst den Raum des neueren ab — die Engine
    *  ist ein Singleton). Ohne: immer beenden (normales Auflegen). APKs vor
    *  dem Feld beenden in beiden Fällen — das Verhalten von vorher. */
   leave(opts?: { joinId?: number }): Promise<void>;
-  setMicEnabled(opts: { on: boolean }): Promise<void>;
+  setMicEnabled(opts: { on: boolean; hardStop?: boolean }): Promise<void>;
   setDeafened(opts: { on: boolean }): Promise<void>;
   state(): Promise<{ connected: boolean }>;
   snapshot(): Promise<void>;
@@ -95,13 +96,14 @@ let aktiveJoinId: number | null = null;
 let letzterJoin: number | null = null;
 
 /** Ergebnis eines nativen Joins:
- *  - `nativ`: die Engine trägt Ton/Mic jetzt, der Web-Pfad wird übersprungen;
+ *  - `nativ`: die Engine trägt Ton jetzt, Mikrofon muss noch nachgeschaltet werden;
+ *  - `nativ_mit_mikro`: Engine trägt Ton UND Mikrofon bereits synchron aus dem Join;
  *  - `web`: kein (brauchbares) Plugin oder der Join scheiterte — normal weiter
  *    auf dem Web-Weg;
  *  - `ueberholt`: ein neuerer Join oder ein Leave hat diesen abgelöst, die
  *    Engine hat den Raum schon freigegeben. Still aufhören — KEIN Rückfall,
  *    sonst baute ein überholter `connect()` noch einen Web-Raum auf. */
-export type NativerJoin = 'nativ' | 'web' | 'ueberholt';
+export type NativerJoin = 'nativ' | 'nativ_mit_mikro' | 'web' | 'ueberholt';
 
 /** So weist die Engine einen abgelösten Join ab (`VoiceEngine.kt`). */
 const UEBERHOLT = 'Join überholt';
@@ -113,21 +115,23 @@ export async function nativeVoiceJoin(
   echoCancellation: boolean,
   noiseSuppression: boolean,
   joinId: number,
-  tag = 'voice'
+  tag = 'voice',
+  enableMic = false
 ): Promise<NativerJoin> {
   if (!nativeVoiceErlaubt()) return 'web';
   letzterJoin = joinId;
   try {
-    await plugin.join({
+    const res = await plugin.join({
       ws_url: resp.ws_url,
       token: resp.token,
       echoCancellation,
       noiseSuppression,
       tag,
-      joinId
+      joinId,
+      enableMic
     });
     if (letzterJoin === joinId) aktiveJoinId = joinId;
-    return 'nativ';
+    return res && typeof res === 'object' && res.micStarted ? 'nativ_mit_mikro' : 'nativ';
   } catch (e) {
     if (e instanceof Error && e.message.includes(UEBERHOLT)) return 'ueberholt';
     console.warn('[nativeVoice] join fehlgeschlagen — Fallback auf Web-Engine', e);
@@ -211,9 +215,11 @@ export async function nativeVoiceListen(
   }
 }
 
-/** Mikrofon nativ publishen/zurückziehen (Permission fragt das Plugin ab). */
-export async function nativeSetMicEnabled(on: boolean): Promise<void> {
-  await plugin.setMicEnabled({ on });
+/** Mikrofon nativ publishen/zurückziehen (Permission fragt das Plugin ab).
+ *  `hardStop` = true: Track beim Ausschalten komplett stoppen/unpublishen
+ *  (grüner Android-Punkt aus); `false` bei Push-to-Talk für schnelles Öffnen. */
+export async function nativeSetMicEnabled(on: boolean, hardStop = true): Promise<void> {
+  await plugin.setMicEnabled({ on, hardStop });
 }
 
 /** Taub-Schaltung nativ (nur Wiedergabe — Mic-Kopplung macht die Fassade). */

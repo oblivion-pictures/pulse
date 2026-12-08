@@ -48,6 +48,7 @@ from dcc_chat_gateway.routes import (
     internal_livekit,
     invite_public,
     invites,
+    kanal_lesestand,
     kopplung,
     kopplung_umzug,
     meine_anhaenge,
@@ -106,6 +107,7 @@ router.include_router(bans.router)
 router.include_router(gruppen_icons.router)
 router.include_router(guild_icons.router)
 router.include_router(channels.router)
+router.include_router(kanal_lesestand.router)
 router.include_router(ablage_kanal.router)
 router.include_router(ablage_konto_laufwerk.router)
 router.include_router(ablage_pruefen.router)

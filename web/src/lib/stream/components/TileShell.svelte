@@ -99,6 +99,9 @@
   // weg — Begründung im Kopf von `stream/fullscreen.ts`.
   let docVollbild = $state(false);
   let eigenesVollbild = $state(false);
+  /** Wurde das aktuelle Vollbild über den Vollbild-Knopf statt durch Querdrehen
+   *  betreten? Dann bleibt es beim Zurückdrehen auf Hochformat offen. */
+  let manuellesVollbild = false;
   const isFullscreen = $derived(docVollbild || eigenesVollbild);
   // Nur im Vollbild relevant: die Overlay-Leiste fadet nach Inaktivität.
   let hudVisible = $state(true);
@@ -156,13 +159,16 @@
   function toggleFs(): void {
     if (eigenesVollbild) {
       eigenesVollbild = false;
+      manuellesVollbild = false;
       return;
     }
     if (eigenesVollbildNoetig(containerEl)) {
       eigenesVollbild = true;
+      manuellesVollbild = true;
       vollbildBetreten();
       return;
     }
+    manuellesVollbild = !docVollbild;
     toggleFullscreen(containerEl, video);
   }
 
@@ -177,10 +183,15 @@
     return querVollbildBeobachten(querId, {
       eigenes: (an) => {
         eigenesVollbild = an;
+        manuellesVollbild = false;
         if (an) vollbildBetreten();
       },
       imEigenen: () => eigenesVollbild,
-      echt: (an) => (docVollbild = an)
+      echt: (an) => {
+        docVollbild = an;
+        if (!an) manuellesVollbild = false;
+      },
+      istManuell: () => manuellesVollbild
     });
   });
   // Der Lage-Zähler: im Vollbild darf das Gerät drehen (layoutLage lässt die
@@ -247,6 +258,7 @@
   onMount(() => {
     function onFsChange(an: boolean) {
       docVollbild = an;
+      if (!an && !eigenesVollbild) manuellesVollbild = false;
       if (isFullscreen) {
         vollbildBetreten();
       } else {

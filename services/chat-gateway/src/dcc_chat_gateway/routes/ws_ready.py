@@ -65,6 +65,7 @@ from dcc_chat_gateway.models import (
     Guild,
     GuildMember,
     GuildSoundOverride,
+    KanalLesestand,
     MemberRole,
     PermissionOverwrite,
     Role,
@@ -447,6 +448,25 @@ async def build_and_send_ready_frame(
             )
             all_peer_ids.update(peer_id_rows)
 
+        # Gespeicherte Server-Kanal-Lesestände (Migration 0111): geräteübergreifende
+        # Wahrheit für Community-Kanäle beim Connect/Reconnect (Cloud + Self-Host).
+        channel_read_states: dict[str, str] = {}
+        if guild_ids:
+            kls_rows = (
+                await session.execute(
+                    select(
+                        KanalLesestand.channel_id,
+                        KanalLesestand.last_read_message_id,
+                    )
+                    .join(Channel, Channel.id == KanalLesestand.channel_id)
+                    .where(
+                        KanalLesestand.user_id == user.id,
+                        Channel.guild_id.in_(guild_ids),
+                    )
+                )
+            ).all()
+            channel_read_states = {str(cid): str(mid) for cid, mid in kls_rows}
+
         # Instanzweiter Anzeigename (Self-Host) — vom Admin gesetzt, an ALLE
         # Clients verteilt, damit sie den Server-Namen statt der URL zeigen.
         # NULL auf Cloud / wenn nicht gesetzt. Singleton-Read im selben Session-
@@ -545,6 +565,7 @@ async def build_and_send_ready_frame(
         # admin panel per active server without an auth-svc /me round-trip.
         "is_admin": user.is_admin,
         "guilds": guilds,
+        "channel_read_states": channel_read_states,
         "voice_states": voice_states,
         "stream_states": stream_states,
         "watch_states": watch_states,

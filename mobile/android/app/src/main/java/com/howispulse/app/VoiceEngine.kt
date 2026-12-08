@@ -14,6 +14,7 @@ import io.livekit.android.room.Room
 import io.livekit.android.room.participant.Participant
 import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,9 +26,15 @@ import org.json.JSONObject
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
-/** Rückruf für [VoiceEngine.join]/[VoiceEngine.setMicEnabled] — null bedeutet „erledigt", sonst Fehlermeldung. */
+/** Rückruf für [VoiceEngine.setMicEnabled] — null bedeutet „erledigt", sonst Fehlermeldung. */
 fun interface JoinCallback {
     fun onResult(error: String?)
+}
+
+/** Rückruf für [VoiceEngine.join] — null bedeutet „erledigt", [micStarted] zeigt an,
+ *  ob das Mikrofon bereits im Join aktiviert wurde (spart dem Web den zweiten Bridge-Ruf). */
+fun interface JoinResultCallback {
+    fun onResult(error: String?, micStarted: Boolean)
 }
 
 /** Einmaliger Empfänger der Zustands-Snapshots (JSON-String, Contract siehe nativeVoice.ts). */
@@ -103,6 +110,11 @@ object VoiceEngine {
     @Volatile
     private var deafened = false
 
+    /** True während join() noch verbindet/Mikrofon startet: ferne Tracks bleiben
+     *  kurz stumm, bis Raum + Mikrofon stehen und der Join-Klang gleichzeitig kommt. */
+    @Volatile
+    private var joining = false
+
     /** Identitäten der aktuellen Sprecher. Main-Thread-only. Quelle ist der
      *  eigene Pegel-Tap (trackSinks) — die Server-Active-Speaker kamen am
      *  Gerät nie an (Nutzerbefund 2026-10-09: kein Sprech-Ring vom PC aus). */
@@ -177,7 +189,8 @@ object VoiceEngine {
         noiseSuppression: Boolean,
         roomTag: String,
         joinId: Long?,
-        done: JoinCallback
+        enableMic: Boolean = false,
+        done: JoinResultCallback
     ) {
         mainHandler.post {
             try {
@@ -186,6 +199,7 @@ object VoiceEngine {
                 // (Resume nach Refresh) wird zuerst abgerechnet. Ebenso der
                 // Raum eines noch laufenden, hiermit überholten Joins.
                 leaveInternal()
+                joining = true
                 currentJoinId = joinId
                 tag = roomTag
                 val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -275,23 +289,40 @@ object VoiceEngine {
                             // Während connect() von einem neueren Join oder
                             // einem leave abgelöst — r ist schon freigegeben.
                             Log.i(TAG, "join überholt")
-                            done.onResult("Join überholt")
+                            done.onResult("Join überholt", false)
                             return@launch
                         }
+                        var micStarted = false
+                        if (enableMic) {
+                            try {
+                                r.localParticipant.setMicrophoneEnabled(true)
+                                micStarted = true
+                            } catch (e: Exception) {
+                                Log.w(TAG, "mikrofon beim join fehlgeschlagen", e)
+                            }
+                            if (room !== r) {
+                                Log.i(TAG, "join überholt (nach mic)")
+                                done.onResult("Join überholt", false)
+                                return@launch
+                            }
+                        }
+                        joining = false
+                        applyRemoteVolumes()
                         Log.i(TAG, "verbunden")
-                        done.onResult(null)
+                        done.onResult(null, micStarted)
                     } catch (e: Exception) {
                         Log.w(TAG, "join fehlgeschlagen", e)
                         // Nur den EIGENEN Raum abbauen: hat ein neuerer Join
                         // [room] inzwischen ersetzt, hat dessen leaveInternal()
                         // r schon freigegeben, und der neue Raum bleibt stehen.
                         if (room === r) leaveInternal()
-                        done.onResult(e.message ?: "Verbindung fehlgeschlagen")
+                        done.onResult(e.message ?: "Verbindung fehlgeschlagen", false)
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "join fehlgeschlagen (Setup)", e)
-                done.onResult(e.message ?: "Verbindung fehlgeschlagen")
+                if (room == null) joining = false
+                done.onResult(e.message ?: "Verbindung fehlgeschlagen", false)
             }
         }
     }
@@ -320,6 +351,7 @@ object VoiceEngine {
         eventJob?.cancel()
         eventJob = null
         connected = false
+        joining = false
         stopLevelTicker()
         trackSinks.forEach { (t, entry) ->
             try {
@@ -345,9 +377,13 @@ object VoiceEngine {
         }
     }
 
-    /** Mikrofon publishen/zurückziehen (braucht RECORD_AUDIO — fragt das Plugin ab). */
+    /** Mikrofon publishen/zurückziehen (braucht RECORD_AUDIO — fragt das Plugin ab).
+     *  [hardStop] = true (Normalfall Mute): Track zurückziehen und stoppen, damit
+     *  AudioRecord/Mikrofon-Hardware (und der grüne Aufnahme-Indikator) bis zum
+     *  Entmuten wirklich aus sind. [hardStop] = false (Push-to-Talk): schneller
+     *  Soft-Mute ohne Neuaufbau, damit die erste Silbe nicht abgeschnitten wird. */
     @JvmStatic
-    fun setMicEnabled(on: Boolean, done: JoinCallback) {
+    fun setMicEnabled(on: Boolean, hardStop: Boolean = true, done: JoinCallback) {
         mainHandler.post {
             val r = room
             val s = scope
@@ -357,8 +393,21 @@ object VoiceEngine {
             }
             s.launch {
                 try {
-                    r.localParticipant.setMicrophoneEnabled(on)
-                    Log.i(TAG, "mikrofon ${if (on) "an" else "aus"}")
+                    if (on) {
+                        r.localParticipant.setMicrophoneEnabled(true)
+                    } else if (hardStop) {
+                        val track = r.localParticipant
+                            .getTrackPublication(Track.Source.MICROPHONE)
+                            ?.track
+                        if (track != null) {
+                            r.localParticipant.unpublishTrack(track, stopOnUnpublish = true)
+                        } else {
+                            r.localParticipant.setMicrophoneEnabled(false)
+                        }
+                    } else {
+                        r.localParticipant.setMicrophoneEnabled(false)
+                    }
+                    Log.i(TAG, "mikrofon ${if (on) "an" else if (hardStop) "aus (hard)" else "aus (soft)"}")
                     done.onResult(null)
                 } catch (e: Exception) {
                     Log.w(TAG, "mikrofon fehlgeschlagen", e)
@@ -373,7 +422,7 @@ object VoiceEngine {
      *  Pegel am SDK-Zustand des jeweiligen Pfads (Erstsubscribe vs. Reconnect)
      *  und konnte leise ausfallen. */
     private fun applyRemoteVolumes() {
-        val v = if (deafened) 0.0 else PLAYBACK_BOOST
+        val v = if (deafened || joining) 0.0 else PLAYBACK_BOOST
         remoteAudio.forEach { t ->
             try {
                 t.setVolume(v)

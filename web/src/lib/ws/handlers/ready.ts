@@ -170,6 +170,13 @@ export function register(
       if (typeof evt.server_now === 'number') clockSync.record(evt.server_now);
       // Guild-Presence (wer ist auf DIESEM Server online) bleibt server-lokal.
       presence.seed(evt.online_user_ids ?? []);
+      // Gespeicherte Server-Kanal-Lesestände (Migration 0111) vorwärts in den
+      // lokalen Stand mergen — so stimmen Zähler auch nach Standby/Offline.
+      if (evt.channel_read_states) {
+        for (const [cid, mid] of Object.entries(evt.channel_read_states)) {
+          readState.seedOwnLesestand(cid, mid);
+        }
+      }
     }
 
     if (isCloud) {

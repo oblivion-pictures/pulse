@@ -102,8 +102,14 @@
   // gegen den Host. `spielt` folgt den Player-Ereignissen (handleEvent).
   let spielt = $state(true);
   function togglePlay(): void {
-    if (spielt) playerHandle?.pause();
-    else playerHandle?.play();
+    if (!playerHandle) return;
+    if (spielt) {
+      spielt = false;
+      playerHandle.pause();
+    } else {
+      spielt = true;
+      playerHandle.play();
+    }
   }
   function toggleChat(): void {
     chatOpen = !chatOpen;
@@ -385,7 +391,7 @@
   // (isHost flippt) muss den Player komplett neu mounten, damit ein neuer Host
   // die native Steuerung bekommt bzw. ein degradierter Ex-Host sie verliert.
   // sourceKey deckt den Quellenwechsel ab, isHost den Rollenwechsel.
-  const playerKey = $derived(sourceKey + ':' + isHost);
+  const playerKey = $derived(sourceKey + ':' + isHost + ':' + handy);
 
   // Viewer-Hinweis, wenn der Host live das Video wechselt — sonst wirkt der
   // kurze Player-Reload wie ein Bug. Nicht für den Host selbst, nicht beim
@@ -466,6 +472,7 @@
           <TwitchPlayer
             source={party.source}
             autoplay={autoplay}
+            controls={!handy}
             onReady={handleReady}
             onEvent={handleEvent}
           />

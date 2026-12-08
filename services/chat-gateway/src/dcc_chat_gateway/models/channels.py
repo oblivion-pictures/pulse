@@ -153,3 +153,29 @@ class DmLesestand(Base):
     )
 
     __table_args__ = (Index("ix_dm_lesestand_user", "user_id"),)
+
+
+class KanalLesestand(Base):
+    """Serverseitiger Lesefortschritt je Mitglied und Server-Kanal.
+
+    Spiegel zu ``DmLesestand`` für Community-Textkanäle: geräteübergreifende
+    Wahrheit zwischen PC und Handy, überlebt Standby, Offline-Phasen und
+    Neustarts. Numerisch-opake Nachrichten-ID (Snowflake im Klartext-Kanal,
+    lokale 19-stellige ID im Ablage-Kanal).
+    """
+
+    __tablename__ = "kanal_lesestand"
+
+    channel_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("channels.id", ondelete="CASCADE", name="fk_kanal_lesestand_channel"),
+        primary_key=True,
+    )
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    last_read_message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    gelesen_am: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_kanal_lesestand_user", "user_id"),)
+

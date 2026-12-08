@@ -57,6 +57,7 @@
   import AppSperre from '$lib/components/AppSperre.svelte';
   import BerechtigungVorerklaerung from '$lib/components/BerechtigungVorerklaerung.svelte';
   import VoiceControlBar from '$lib/components/VoiceControlBar.svelte';
+  import VoiceHalbkreisDock from '$lib/components/mobile/VoiceHalbkreisDock.svelte';
   import WatchPartyPickerDialog from '$lib/components/WatchPartyPickerDialog.svelte';
   import StreamPickerDialog from '$lib/components/StreamPickerDialog.svelte';
   import RemoteConsentDialog from '$lib/remote/components/RemoteConsentDialog.svelte';
@@ -659,7 +660,7 @@
        Mitziehen. -->
   <div
     data-seitenflaeche={lage.zeigeSpalteLinks ? undefined : ''}
-    class="flex flex-1 gap-0 p-0 pt-[var(--safe-top)] ios:handy:pt-0 nicht-handy:gap-3 nicht-handy:p-3 nicht-handy:pt-3 min-h-0 {lage.zeigeDockUnten || lage.zeigeLeisteUnten ? 'ios:handy:[--safe-bottom:0px]' : ''}"
+    class="flex flex-1 gap-0 p-0 pt-[var(--safe-top)] ios:handy:pt-0 nicht-handy:gap-3 nicht-handy:p-3 nicht-handy:pt-3 min-h-0 {lage.zeigeUntereVoiceLeiste || lage.zeigeLeisteUnten ? 'ios:handy:[--safe-bottom:0px]' : ''}"
   >
     {#if lage.zeigeSpalteLinks}
       <TabletNavRail />
@@ -677,16 +678,17 @@
       {@render children?.()}
     {/if}
   </div>
-  <!-- Mobil: Voice-Controls als persistentes Dock unter der Panel-Zeile.
-       Eigene Flex-Zeile → der Drawer (absolute in der Panel-Zeile) kann sie
-       nicht überdecken; Auflegen ist immer erreichbar. Desktop: Controls
-       leben im Sidebar-Footer (s. SidebarFooter). -->
-  {#if lage.zeigeDockUnten}
+  <!-- Mobil: Im offenen Sprachkanal die gewohnte untere Leiste, überall sonst
+       der verschiebbare Voice-Kreis (alle Handys: Android + iOS). Desktop:
+       Controls leben im Sidebar-Footer (s. SidebarFooter). -->
+  {#if lage.zeigeUntereVoiceLeiste}
     <!-- `mb-2`, wenn die Bereichs-Leiste darunter steht: Abstand statt
          Kleben — das Dock sitzt damit spürbar über der Navigation. -->
     <div class="shrink-0 {lage.zeigeLeisteUnten ? 'mb-2' : 'pb-[var(--safe-bottom)]'}">
       <VoiceControlBar handy={true} />
     </div>
+  {:else if lage.zeigeVoiceKreis}
+    <VoiceHalbkreisDock />
   {/if}
   <!-- Anruf-Overlay (Anrufe-Epic C): global über allem, weil ein Anruf
        Navigation überdauert — Klingeln/Annahme/Auflegen sind überall

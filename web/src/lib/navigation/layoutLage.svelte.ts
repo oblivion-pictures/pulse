@@ -76,9 +76,14 @@ export function layoutLage(frage: {
   let kanalQuerStream = $derived(
     istIosHuelle && handy() && huellenLage.quer && streamAngedockt
   );
+  let imAktivenSprachkanal = $derived(istAktiverSprachKanal(page.url.pathname, voice.channelId));
   let zeigeDockUnten = $derived(
     handy() && !kanalQuerStream && (voice.connected || voice.connecting)
   );
+  // Mobil: im offenen Sprachkanal die feste untere Leiste (trägt --safe-bottom),
+  // überall sonst der schwebende Voice-Kreis (nimmt unten keinen Platz weg).
+  let zeigeUntereVoiceLeiste = $derived(zeigeDockUnten && imAktivenSprachkanal);
+  let zeigeVoiceKreis = $derived(zeigeDockUnten && !imAktivenSprachkanal);
   let zeigeLeisteUnten = $derived(
     hydrated() &&
       handy() &&
@@ -113,6 +118,12 @@ export function layoutLage(frage: {
   return {
     get zeigeDockUnten() {
       return zeigeDockUnten;
+    },
+    get zeigeUntereVoiceLeiste() {
+      return zeigeUntereVoiceLeiste;
+    },
+    get zeigeVoiceKreis() {
+      return zeigeVoiceKreis;
     },
     get zeigeLeisteUnten() {
       return zeigeLeisteUnten;

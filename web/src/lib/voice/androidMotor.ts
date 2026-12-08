@@ -97,16 +97,20 @@ export class AndroidMotor {
     gen: number,
     opts: { startMuted?: boolean; startDeafened?: boolean; micBeforeDeafen: boolean }
   ): Promise<boolean> {
+    const w = this.#wirt;
+    const h = this.#haken;
+    const taub = Boolean(opts.startDeafened);
+    const willMic = !w.pttMode && !(opts.startMuted || taub) && !h.adminStumm();
     const ergebnis = await nativeVoiceJoin(
       resp,
       settings.audio.echoCancellation,
       settings.audio.noiseSuppression !== 'off',
-      gen
+      gen,
+      'voice',
+      willMic
     );
     if (ergebnis === 'web') return false;
     if (ergebnis === 'ueberholt') return true;
-    const w = this.#wirt;
-    const h = this.#haken;
     // Überholt, während die Engine verband: GENAU diesen Raum abbauen — die
     // `joinId` sorgt dafür, dass ein inzwischen gestarteter neuerer nicht
     // mitgerissen wird (die Engine ist ein Singleton).
@@ -122,7 +126,6 @@ export class AndroidMotor {
     void setMicService(true);
     // Die Taub-Schaltung der Engine an den hiesigen Zustand koppeln: die
     // Engine überlebt Reloads, ihr Taub-Flag also auch — hier ist Wahrheit.
-    const taub = Boolean(opts.startDeafened);
     void nativeSetDeafened(taub);
     w.micEnabled = !w.pttMode && !(opts.startMuted || taub);
     if (w.micEnabled) {
@@ -131,7 +134,7 @@ export class AndroidMotor {
       if (h.adminStumm()) {
         w.micEnabled = false;
         w.error = m.voice_admin_mute_aktiv();
-      } else {
+      } else if (ergebnis !== 'nativ_mit_mikro') {
         try {
           await nativeSetMicEnabled(true);
         } catch (e) {
@@ -179,7 +182,9 @@ export class AndroidMotor {
     const vorher = w.micEnabled;
     w.micEnabled = on;
     try {
-      await nativeSetMicEnabled(on);
+      // Echtes Abschalten der Mikrofon-Hardware beim normalen Muten; bei
+      // Push-to-Talk bleibt der schnelle Soft-Mute (erste Silbe sichern).
+      await nativeSetMicEnabled(on, !w.pttMode);
     } catch (e) {
       // Inzwischen abgebaut (Snapshot 'disconnected' → #teardown): der
       // Zustand gehört nicht mehr uns — keine Rücksetzung, keine Meldung.
