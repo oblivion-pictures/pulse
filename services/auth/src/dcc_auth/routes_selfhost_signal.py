@@ -63,12 +63,10 @@ async def directory_ws(ws: WebSocket, db: SessionDep) -> None:
     if not isinstance(instance_id, str) or not isinstance(token, str):
         await ws.close(code=4001)
         return
-    # Bremse VOR dem Argon2-Vergleich (Sicherheits-Scan 2026-12-28): jeder
-    # Versuch kostet einen Vergleich auf dem einzigen Worker, und die Anfrage
-    # ist anonym — ohne Bremse eine Lastquelle gegen den Auth-Dienst. Je IP
-    # und, über ``account``, je genannter Instanz (die Kennung ist bis 64
-    # Zeichen willkürlich; längere zählen nicht als Instanz). Über der Bremse
-    # endet der Draht mit 4002.
+    # Bremse VOR der Auth (Sicherheits-Scan 2026-12-28; Begründung und Weite an
+    # ``rate_limit_directory_ws_auth``): je IP und, über ``account``, je
+    # genannter Instanz — die Kennung ist bis 64 Zeichen willkürlich, längere
+    # zählen nicht als Instanz. Über der Bremse endet der Draht mit 4002.
     settings = get_settings()
     try:
         await _check_ws_rate(

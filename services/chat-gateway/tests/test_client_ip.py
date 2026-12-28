@@ -77,7 +77,7 @@ def test_only_trusted_hops_take_leftmost_origin(_trusted):
 
 
 def test_hop_that_is_no_address_ends_the_chain_fail_closed(_trusted):
-    """Kein Adresse-Rechts: die Kette ist zu Ende, und es gilt die
+    """Rechts steht keine Adresse: die Kette ist zu Ende, und es gilt die
     Socket-Adresse — nicht ein Wert, den jemand erfinden konnte."""
     _trusted("127.0.0.1")
     req = _request("127.0.0.1", xff="198.51.100.9, quatsch")

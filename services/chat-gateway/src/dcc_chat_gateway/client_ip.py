@@ -64,6 +64,8 @@ def _resolve_client_ip(peer: str, xff: str | None) -> str:
     if not _peer_is_trusted(peer) or not xff:
         return peer
     hops = [h.strip() for h in xff.split(",") if h.strip()]
+    if not hops:
+        return peer
     for hop in reversed(hops):
         try:
             ipaddress.ip_address(hop)
@@ -71,7 +73,7 @@ def _resolve_client_ip(peer: str, xff: str | None) -> str:
             return peer
         if not _peer_is_trusted(hop):
             return hop
-    return hops[0] if hops else peer
+    return hops[0]
 
 
 def _peer_host(addr: object | None) -> str:

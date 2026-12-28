@@ -17,7 +17,6 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 import dcc_auth.routes as routes_mod
-import dcc_auth.routes_selfhost_signal as rss
 
 _PEER = "10.0.6.3"  # pulse_web (nginx) auf dem Bridge-Subnetz
 

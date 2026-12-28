@@ -196,10 +196,10 @@ def _ws_auth_schliesst(client, token: str) -> int | None:
 
 
 def test_ws_auth_je_ip_gebremst(signal_env, _isolate_settings, monkeypatch):
-    """Sicherheits-Scan 2026-12-28: jeder Auth-Versuch auf dem Klingeldraht
-    kostet einen Argon2-Vergleich, und niemand bremste ihn. Über der per-IP-
-    Bremse endet der Draht VOR dem Vergleich — mit 4002, auch mit dem
-    richtigen Token."""
+    """Sicherheits-Scan 2026-12-28: ein Auth-Versuch auf dem Klingeldraht kann
+    einen Argon2-Vergleich kosten, und niemand bremste ihn. Über der per-IP-
+    Bremse endet der Draht VOR der Auth — mit 4002, auch mit dem richtigen
+    Token."""
     _isolate_settings.rate_limit_directory_ws_auth = "3/minute"
     monkeypatch.setattr(rss, "get_settings", lambda: _isolate_settings)
     with TestClient(signal_env["app"]) as client:

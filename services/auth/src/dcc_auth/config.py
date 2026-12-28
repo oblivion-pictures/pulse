@@ -130,9 +130,9 @@ class Settings(BaseSettings):
     # Deckel dämpft nur den.blinden Loop.
     rate_limit_token_confirm: str = "30/minute"
     rate_limit_email_verify_send: str = "2/minute"
-    # Token-Erneuerung (Sicherheits-Scan 2026-12-28): anonym, eine Zeile je
-    # Aufruf. Weit bemessen — ein Klient erneuert stündlich, ein Büro hinter
-    # NAT teilt sich eine Adresse.
+    # Token-Erneuerung (Sicherheits-Scan 2026-12-28): anonym, je Aufruf eine
+    # JWT-Prüfung und bei gültigem Token Zeilen-Lookups mit Sperren. Weit bemessen
+    # — ein Klient erneuert stündlich, ein Büro hinter NAT teilt sich eine Adresse.
     rate_limit_refresh: str = "120/minute"
     rate_limit_login_totp: str = "20/minute"
     rate_limit_totp_verify_setup: str = "10/minute"
@@ -184,12 +184,12 @@ class Settings(BaseSettings):
     # Minute reichen für „ich probiere es nochmal", nicht für Dauerbetrieb.
     rate_limit_selfhost_diagnose: str = "6/minute"
     # Klingeldraht der Server-App (WS /selfhost/directory/ws): die Auth ist der
-    # erste Frame, und jeder Versuch kostet einen Argon2-Vergleich auf dem
-    # einzigen Worker. Ohne Bremse war das eine anonym Lastquelle gegen den
-    # Auth-Dienst (Sicherheits-Scan 2026-12-28). Je IP; je genannter Instanz
-    # greift zusätzlich ``rate_limit_per_account``. Eine Server-App verbindet
-    # sich mit Backoff neu, ein Host mit wackelnder Leitung kommt auf einige
-    # Versuche je Minute — nicht auf dreißig.
+    # erste Frame, und ein Versuch mit bekannter Instanz und passendem client_id
+    # kostet einen Argon2-Vergleich auf dem einzigen Worker. Ohne Bremse war das
+    # eine anonyme Lastquelle gegen den Auth-Dienst (Sicherheits-Scan 2026-12-28).
+    # Je IP; je genannter Instanz greift zusätzlich ``rate_limit_per_account``.
+    # Eine Server-App verbindet sich mit Backoff neu, ein Host mit wackeliger
+    # Leitung kommt auf einige Versuche je Minute — nicht auf dreißig.
     rate_limit_directory_ws_auth: str = "30/minute"
     # Direktpfad-Telefonbuch (Plan 2026-07-09-direct-path-webrtc): Heartbeat
     # kommt alle ~120 s pro Instanz; Lookup ist session-gated (Client-Öffnen).
