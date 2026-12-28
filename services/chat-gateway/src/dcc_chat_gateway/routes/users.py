@@ -62,8 +62,8 @@ async def resolve_users(
     Unknown ids are omitted (the client tombstones them). Requires a valid
     session token — any instance member — but no per-guild gate, since name
     resolution spans channels, voice and DMs. Bounded per user
-    (``ratelimit.py``: ``users_aufloesen``) so a script cannot walk the
-    instance's known accounts id by id or hammer the lookup.
+    (``ratelimit.py``: ``users_aufloesen``) so a script can no longer hammer
+    the lookup or walk the instance's known accounts at will.
     """
     if not ratelimit_check("users_aufloesen", current_user.id):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail="rate limit exceeded")

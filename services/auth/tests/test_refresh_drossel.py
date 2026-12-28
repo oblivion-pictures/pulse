@@ -1,7 +1,8 @@
 """Drossel der Token-Erneuerung (``POST /refresh``, Sicherheits-Scan 2026-12-28).
 
-Der Aufruf ist anonym und liest je Anfrage eine Zeile — ohne Bremse eine
-Lastquelle gegen die Datenbank. Jetzt gilt ``rate_limit_refresh`` je IP.
+Der Aufruf ist anonym — ohne Bremse hämmern JWT-Prüfung und, bei gültigem
+Token, Lookups mit Zeilen-Sperren ungebremst auf Auth-Dienst und Datenbank.
+Jetzt gilt ``rate_limit_refresh`` je IP.
 """
 
 from __future__ import annotations

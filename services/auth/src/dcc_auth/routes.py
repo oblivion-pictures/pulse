@@ -732,9 +732,9 @@ async def refresh(
             status.HTTP_401_UNAUTHORIZED, detail="missing refresh credential"
         )
     # Drossel (Sicherheits-Scan 2026-12-28, Niedrig): der Aufruf ist anonym und
-    # liest je Anfrage eine Zeile — ohne Bremse eine Lastquelle gegen die
-    # Datenbank. Weit bemessen: ein Klient erneuert stündlich, ein Büro hinter
-    # NAT teilt sich eine Adresse.
+    # kostet je Anfrage eine JWT-Prüfung, bei gültigem Token dazu Lookups mit
+    # Zeilen-Sperren — ohne Bremse eine Lastquelle gegen Dienst und Datenbank.
+    # Weite und Begründung: ``rate_limit_refresh``.
     await _check_rate(request, "refresh", get_settings().rate_limit_refresh)
     try:
         decoded = signer.decode(credential, expected_type="refresh")
@@ -1080,21 +1080,22 @@ def _client_aus_hops(peer: str, xff: str | None) -> str:
     if not _peer_is_trusted(peer) or not xff:
         return peer
     hops = [h.strip() for h in xff.split(",") if h.strip()]
-    netze = _trusted_netze()
+    if not hops:
+        return peer
     for hop in reversed(hops):
         try:
-            addr = ipaddress.ip_address(hop)
+            ipaddress.ip_address(hop)
         except ValueError:
             return peer
-        if not any(addr in n for n in netze):
+        if not _peer_is_trusted(hop):
             return hop
     # Nur vertrauenswürdige Zwischenstationen: die linkeste ist der Ursprung,
     # so weit er sich bezeugen lässt.
-    return hops[0] if hops else peer
+    return hops[0]
 
 
 def _client_ip(request: Request) -> str:
-    """Best-effort client IP (siehe ``_client_aus_hops``).
+    """Best-effort client IP (see ``_client_aus_hops``).
 
     The trust list comes from ``Settings.trusted_proxies`` (CSV of IPs / CIDRs).
     """
@@ -1112,11 +1113,11 @@ def _client_ip_ws(ws: WebSocket) -> str:
 _trusted_networks_cache: tuple[str, list] | None = None
 
 
-def _trusted_netze() -> list[ipaddress._BaseNetwork]:
-    """Die geparsten Netze aus ``Settings.trusted_proxies``; neu geparst, wenn
-    die Einstellung wechselt (Tests tauschen sie, Prod nie)."""
+def _peer_is_trusted(peer: str) -> bool:
+    """Whether ``peer`` matches any entry in ``Settings.trusted_proxies``."""
     global _trusted_networks_cache
-    raw = get_settings().trusted_proxies or ""
+    settings = get_settings()
+    raw = settings.trusted_proxies or ""
     if _trusted_networks_cache is None or _trusted_networks_cache[0] != raw:
         nets: list[ipaddress._BaseNetwork] = []
         for entry in (e.strip() for e in raw.split(",") if e.strip()):
@@ -1126,16 +1127,11 @@ def _trusted_netze() -> list[ipaddress._BaseNetwork]:
             except ValueError:
                 continue
         _trusted_networks_cache = (raw, nets)
-    return _trusted_networks_cache[1]
-
-
-def _peer_is_trusted(peer: str) -> bool:
-    """Whether ``peer`` matches any entry in ``Settings.trusted_proxies``."""
     try:
         addr = ipaddress.ip_address(peer)
     except ValueError:
         return False
-    return any(addr in n for n in _trusted_netze())
+    return any(addr in n for n in _trusted_networks_cache[1])
 
 
 def _parse_rule(rule: str) -> tuple[int, float]:
@@ -1199,6 +1195,20 @@ def _consume_token(
     timestamps.append(now)
 
 
+def _check_buckets(
+    app, client: str, key: str, rule: str, now: float, account: str | None
+) -> None:
+    """The per-IP bucket under ``key`` and, if ``account`` is given, the
+    per-account bucket under ``key:account`` — the shared core of
+    ``_check_rate`` and ``_check_ws_rate``."""
+    n, seconds = _parse_rule(rule)
+    _consume_token(app, key, client, n, seconds, now, rule)
+    if account:
+        a_rule = get_settings().rate_limit_per_account
+        a_n, a_seconds = _parse_rule(a_rule)
+        _consume_token(app, f"{key}:account", account, a_n, a_seconds, now, a_rule)
+
+
 async def _check_rate(
     request: Request, key: str, rule: str, account: str | None = None
 ) -> None:
@@ -1225,30 +1235,16 @@ async def _check_rate(
     fills). Uses the generic ``rate_limit_per_account``. Pass the normalised
     account identifier (lower-cased needle / str(user_id)).
     """
-    n, seconds = _parse_rule(rule)
-    now = monotonic()
-    _consume_token(request.app, key, _client_ip(request), n, seconds, now, rule)
-    if account:
-        a_rule = get_settings().rate_limit_per_account
-        a_n, a_seconds = _parse_rule(a_rule)
-        _consume_token(
-            request.app, f"{key}:account", account, a_n, a_seconds, now, a_rule
-        )
+    _check_buckets(request.app, _client_ip(request), key, rule, monotonic(), account)
 
 
 async def _check_ws_rate(
     ws: WebSocket, key: str, rule: str, account: str | None = None
 ) -> None:
-    """``_check_rate`` für den Klingeldraht: dieselben Buckets und dieselbe
-    Client-IP-Auflösung (``_client_ip_ws``) — nur gibt es kein ``Request``.
-    Wirft dieselbe 429-Ausnahme; der Aufrufer schließt den Socket."""
-    n, seconds = _parse_rule(rule)
-    now = monotonic()
-    _consume_token(ws.app, key, _client_ip_ws(ws), n, seconds, now, rule)
-    if account:
-        a_rule = get_settings().rate_limit_per_account
-        a_n, a_seconds = _parse_rule(a_rule)
-        _consume_token(ws.app, f"{key}:account", account, a_n, a_seconds, now, a_rule)
+    """``_check_rate`` für den Klingeldraht: dieselben Buckets, nur die
+    Client-IP kommt aus ``_client_ip_ws`` statt ``_client_ip``. Wirft dieselbe
+    429-Ausnahme; der Aufrufer schließt den Socket."""
+    _check_buckets(ws.app, _client_ip_ws(ws), key, rule, monotonic(), account)
 
 
 async def _check_account_rate(request: Request, key: str, account: str) -> None:
