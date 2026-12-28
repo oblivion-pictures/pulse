@@ -15,7 +15,9 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
+import dcc_auth.routes_selfhost_signal as rss
 from dcc_auth.direct_signal import InstanceOffline, OfferTimeout, SignalHub
 from dcc_auth.models import Base
 from dcc_auth.relay import generate_relay_token, hash_relay_token
@@ -182,6 +184,43 @@ def test_ws_bad_token_closed_4001(signal_env, _isolate_settings):
             # Server schließt mit 4001 → receive wirft.
             with pytest.raises(Exception):
                 ws.receive_json()
+
+
+def _ws_auth_schliesst(client, token: str) -> int | None:
+    """Eine Auth auf dem Klingeldraht; der Schlusscode, mit dem der Server
+    den Draht beendet."""
+    with client.websocket_connect("/selfhost/directory/ws") as ws:
+        ws.send_json({"instance_id": str(_INSTANCE_ID), "token": token})
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_json()
+        return e.value.code
+
+
+def test_ws_auth_je_ip_gebremst(signal_env, _isolate_settings, monkeypatch):
+    """Sicherheits-Scan 2026-12-28: jeder Auth-Versuch auf dem Klingeldraht
+    kostet einen Argon2-Vergleich, und niemand bremste ihn. Über der per-IP-
+    Bremse endet der Draht VOR dem Vergleich — mit 4002, auch mit dem
+    richtigen Token."""
+    _isolate_settings.rate_limit_directory_ws_auth = "3/minute"
+    monkeypatch.setattr(rss, "get_settings", lambda: _isolate_settings)
+    with TestClient(signal_env["app"]) as client:
+        _seed_instance_and_membership(_isolate_settings.database_url, signal_env["token"], None)
+        for _ in range(3):
+            assert _ws_auth_schliesst(client, "plse_relay_wrong") == 4001
+        assert _ws_auth_schliesst(client, signal_env["token"]) == 4002
+
+
+def test_ws_auth_je_instanz_gebremst(signal_env, _isolate_settings, monkeypatch):
+    """Dazu je genannter Instanz (``rate_limit_per_account``): ein Rater, der
+    die IP wechselt, kommt über zehn Versuche je Instanz und Minute nicht
+    hinaus — und eine andere Instanz ist nicht betroffen."""
+    _isolate_settings.rate_limit_directory_ws_auth = "1000/minute"
+    monkeypatch.setattr(rss, "get_settings", lambda: _isolate_settings)
+    with TestClient(signal_env["app"]) as client:
+        _seed_instance_and_membership(_isolate_settings.database_url, signal_env["token"], None)
+        for _ in range(10):
+            assert _ws_auth_schliesst(client, "plse_relay_wrong") == 4001
+        assert _ws_auth_schliesst(client, signal_env["token"]) == 4002
 
 
 def test_offer_without_connected_instance_409(signal_env, _isolate_settings):

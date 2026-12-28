@@ -43,20 +43,35 @@ def _peer_is_trusted(peer: str) -> bool:
 
 
 def _resolve_client_ip(peer: str, xff: str | None) -> str:
-    """Geteilte XFF-Logik für HTTP und WS.
+    """Geteilte XFF-Logik für HTTP und WS — Spiegel von auth-svc
+    ``routes._client_aus_hops``.
 
-    Peer vertrauenswürdig (trusted_proxies) → erster ``X-Forwarded-For``-Hop
-    (in beiden Pulse-Deployments setzt der ÄUSSERSTE Proxy den Header auf die
-    echte Client-IP: Cloud-Caddy via ``header_up X-Forwarded-For {remote_host}``,
-    Self-Host-Caddy per Default-Verhalten gegenüber untrusted Clients).
-    Sonst die Socket-Adresse — ein Direkt-Caller kann seinen Bucket nicht per
-    Header wählen.
+    Kommt die Anfrage nicht von einem vertrauenswürdigen Proxy, gilt die
+    Socket-Adresse — ein Direkt-Caller kann seinen Bucket nicht per Header
+    wählen.
+
+    Sonst wird **von rechts** der erste Eintrag genommen, der selbst kein
+    vertrauenswürdiger Proxy ist (Sicherheits-Scan 2026-12-28): Jeder Proxy
+    hängt die Adresse SEINES Gegenübers rechts an, also steht rechts, was
+    vertrauenswürdig bezeugt ist — links, was der Client selbst mitbringt
+    (``$proxy_add_x_forwarded_for`` im nginx hängt an, überschreibt nicht).
+    Der bisherige erste Eintrag war damit klientenwählbar, wo zwei Proxies
+    voreinander hängen. Wo nur einer steht (Cloud-Caddy mit
+    ``header_up X-Forwarded-For {remote_host}``, Self-Host-Caddy), bleibt das
+    Ergebnis dasselbe. Ein Eintrag, der keine Adresse ist, beendet die Kette
+    auf die sichere Seite: Socket-Adresse statt einem erfundenen Wert.
     """
-    if _peer_is_trusted(peer) and xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first
-    return peer
+    if not _peer_is_trusted(peer) or not xff:
+        return peer
+    hops = [h.strip() for h in xff.split(",") if h.strip()]
+    for hop in reversed(hops):
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            return peer
+        if not _peer_is_trusted(hop):
+            return hop
+    return hops[0] if hops else peer
 
 
 def _peer_host(addr: object | None) -> str:

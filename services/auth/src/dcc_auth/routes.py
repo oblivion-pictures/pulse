@@ -12,7 +12,16 @@ from time import monotonic, time
 
 import jwt
 import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    status,
+)
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import func, or_, select, text, update
@@ -1046,35 +1055,63 @@ async def batch_users(
 # ---- internal helpers ---------------------------------------------------
 
 
-def _client_ip(request: Request) -> str:
-    """Best-effort client IP.
+def _client_aus_hops(peer: str, xff: str | None) -> str:
+    """Client-IP aus Socket-Adresse und ``X-Forwarded-For`` — gemeinsam für
+    HTTP (``_client_ip``) und WebSocket (``_client_ip_ws``).
 
-    Behind a reverse proxy (Caddy in our deployment) ``request.client.host`` is
-    the proxy's address, so we prefer the first hop in ``X-Forwarded-For``.
-    But the header is client-controlled — if the request comes from an
-    *untrusted* peer we ignore XFF entirely; otherwise anyone could spoof their
-    bucket by sending ``X-Forwarded-For: 1.2.3.4``.
+    Kommt die Anfrage nicht von einem vertrauenswürdigen Proxy, gilt die
+    Socket-Adresse — sonst könnte jeder seinen Bucket per Kopfzeile wählen.
+
+    Sonst wird **von rechts** der erste Eintrag genommen, der selbst kein
+    vertrauenswürdiger Proxy ist (Sicherheits-Scan 2026-12-28): Jeder Proxy
+    hängt die Adresse SEINES Gegenübers rechts an, also steht rechts, was
+    vertrauenswürdig bezeugt ist — links, was der Client selbst mitbringt.
+    Der bisherige erste Eintrag war damit klientenwählbar, wo zwei Proxies
+    voreinander hängen (eigener nginx mit ``$proxy_add_x_forwarded_for`` vor
+    Caddy, CDN davor). Ein Eintrag, der keine Adresse ist, beendet die Kette
+    auf die sichere Seite: Socket-Adresse (ein Eimer für alle) statt einem
+    Wert, den jemand erfinden konnte.
+    """
+    if not _peer_is_trusted(peer) or not xff:
+        return peer
+    hops = [h.strip() for h in xff.split(",") if h.strip()]
+    netze = _trusted_netze()
+    for hop in reversed(hops):
+        try:
+            addr = ipaddress.ip_address(hop)
+        except ValueError:
+            return peer
+        if not any(addr in n for n in netze):
+            return hop
+    # Nur vertrauenswürdige Zwischenstationen: die linkeste ist der Ursprung,
+    # so weit er sich bezeugen lässt.
+    return hops[0] if hops else peer
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort client IP (siehe ``_client_aus_hops``).
 
     The trust list comes from ``Settings.trusted_proxies`` (CSV of IPs / CIDRs).
     """
-    peer = get_remote_address(request)
-    if _peer_is_trusted(peer):
-        xff = request.headers.get("x-forwarded-for")
-        if xff:
-            first = xff.split(",")[0].strip()
-            if first:
-                return first
-    return peer
+    return _client_aus_hops(
+        get_remote_address(request), request.headers.get("x-forwarded-for")
+    )
+
+
+def _client_ip_ws(ws: WebSocket) -> str:
+    """Wie ``_client_ip``, für den Klingeldraht ohne ``Request``-Objekt."""
+    peer = ws.client.host if ws.client else "unknown"
+    return _client_aus_hops(peer, ws.headers.get("x-forwarded-for"))
 
 
 _trusted_networks_cache: tuple[str, list] | None = None
 
 
-def _peer_is_trusted(peer: str) -> bool:
-    """Whether ``peer`` matches any entry in ``Settings.trusted_proxies``."""
+def _trusted_netze() -> list[ipaddress._BaseNetwork]:
+    """Die geparsten Netze aus ``Settings.trusted_proxies``; neu geparst, wenn
+    die Einstellung wechselt (Tests tauschen sie, Prod nie)."""
     global _trusted_networks_cache
-    settings = get_settings()
-    raw = settings.trusted_proxies or ""
+    raw = get_settings().trusted_proxies or ""
     if _trusted_networks_cache is None or _trusted_networks_cache[0] != raw:
         nets: list[ipaddress._BaseNetwork] = []
         for entry in (e.strip() for e in raw.split(",") if e.strip()):
@@ -1084,11 +1121,16 @@ def _peer_is_trusted(peer: str) -> bool:
             except ValueError:
                 continue
         _trusted_networks_cache = (raw, nets)
+    return _trusted_networks_cache[1]
+
+
+def _peer_is_trusted(peer: str) -> bool:
+    """Whether ``peer`` matches any entry in ``Settings.trusted_proxies``."""
     try:
         addr = ipaddress.ip_address(peer)
     except ValueError:
         return False
-    return any(addr in n for n in _trusted_networks_cache[1])
+    return any(addr in n for n in _trusted_netze())
 
 
 def _parse_rule(rule: str) -> tuple[int, float]:
@@ -1187,6 +1229,21 @@ async def _check_rate(
         _consume_token(
             request.app, f"{key}:account", account, a_n, a_seconds, now, a_rule
         )
+
+
+async def _check_ws_rate(
+    ws: WebSocket, key: str, rule: str, account: str | None = None
+) -> None:
+    """``_check_rate`` für den Klingeldraht: dieselben Buckets und dieselbe
+    Client-IP-Auflösung (``_client_ip_ws``) — nur gibt es kein ``Request``.
+    Wirft dieselbe 429-Ausnahme; der Aufrufer schließt den Socket."""
+    n, seconds = _parse_rule(rule)
+    now = monotonic()
+    _consume_token(ws.app, key, _client_ip_ws(ws), n, seconds, now, rule)
+    if account:
+        a_rule = get_settings().rate_limit_per_account
+        a_n, a_seconds = _parse_rule(a_rule)
+        _consume_token(ws.app, f"{key}:account", account, a_n, a_seconds, now, a_rule)
 
 
 async def _check_account_rate(request: Request, key: str, account: str) -> None:

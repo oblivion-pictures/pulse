@@ -23,7 +23,7 @@ from dcc_auth.config import get_settings
 from dcc_auth.db import SessionDep
 from dcc_auth.direct_signal import InstanceOffline, OfferTimeout, hub
 from dcc_auth.models_instances import RegisteredInstance, UserInstanceMembership
-from dcc_auth.routes import _check_rate
+from dcc_auth.routes import _check_rate, _check_ws_rate
 from dcc_auth.routes_admin_instances import _require_cloud
 from dcc_auth.routes_instance_applications import _require_user
 from dcc_auth.routes_selfhost_directory import _authed_instance, direktpfad_frei
@@ -50,7 +50,11 @@ async def directory_ws(ws: WebSocket, db: SessionDep) -> None:
     await ws.accept()
     try:
         first = await asyncio.wait_for(ws.receive_json(), _AUTH_TIMEOUT_S)
-    except (TimeoutError, WebSocketDisconnect):
+    except (TimeoutError, WebSocketDisconnect, ValueError):
+        # ValueError: kein JSON — derselbe Ausgang wie kein Frame.
+        await ws.close(code=4001)
+        return
+    if not isinstance(first, dict):
         await ws.close(code=4001)
         return
     instance_id = first.get("instance_id")
@@ -58,6 +62,23 @@ async def directory_ws(ws: WebSocket, db: SessionDep) -> None:
     client_id = first.get("client_id")
     if not isinstance(instance_id, str) or not isinstance(token, str):
         await ws.close(code=4001)
+        return
+    # Bremse VOR dem Argon2-Vergleich (Sicherheits-Scan 2026-12-28): jeder
+    # Versuch kostet einen Vergleich auf dem einzigen Worker, und die Anfrage
+    # ist anonym — ohne Bremse eine Lastquelle gegen den Auth-Dienst. Je IP
+    # und, über ``account``, je genannter Instanz (die Kennung ist bis 64
+    # Zeichen willkürlich; längere zählen nicht als Instanz). Über der Bremse
+    # endet der Draht mit 4002.
+    settings = get_settings()
+    try:
+        await _check_ws_rate(
+            ws,
+            "directory_ws_auth",
+            settings.rate_limit_directory_ws_auth,
+            account=instance_id if 0 < len(instance_id) <= 64 else None,
+        )
+    except HTTPException:
+        await ws.close(code=4002)
         return
     try:
         # Heim-Server ohne Relay (2026-09-27): der Adapter weist sich wie beim

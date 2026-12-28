@@ -179,6 +179,14 @@ class Settings(BaseSettings):
     # einem fremden Rechner — sie ist teuer für uns UND für ihn. Sechs pro
     # Minute reichen für „ich probiere es nochmal", nicht für Dauerbetrieb.
     rate_limit_selfhost_diagnose: str = "6/minute"
+    # Klingeldraht der Server-App (WS /selfhost/directory/ws): die Auth ist der
+    # erste Frame, und jeder Versuch kostet einen Argon2-Vergleich auf dem
+    # einzigen Worker. Ohne Bremse war das eine anonym Lastquelle gegen den
+    # Auth-Dienst (Sicherheits-Scan 2026-12-28). Je IP; je genannter Instanz
+    # greift zusätzlich ``rate_limit_per_account``. Eine Server-App verbindet
+    # sich mit Backoff neu, ein Host mit wackelnder Leitung kommt auf einige
+    # Versuche je Minute — nicht auf dreißig.
+    rate_limit_directory_ws_auth: str = "30/minute"
     # Direktpfad-Telefonbuch (Plan 2026-07-09-direct-path-webrtc): Heartbeat
     # kommt alle ~120 s pro Instanz; Lookup ist session-gated (Client-Öffnen).
     rate_limit_directory_heartbeat: str = "10/minute"
@@ -370,6 +378,7 @@ class Settings(BaseSettings):
         "rate_limit_relay_tls_check",
         "rate_limit_reachability_probe",
         "rate_limit_selfhost_diagnose",
+        "rate_limit_directory_ws_auth",
         "rate_limit_directory_heartbeat",
         "rate_limit_directory_lookup",
         "rate_limit_directory_offer",
