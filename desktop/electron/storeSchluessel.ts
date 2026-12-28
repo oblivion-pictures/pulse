@@ -34,7 +34,13 @@ export function istGeheimerSchluessel(key: string): boolean {
  *
  * Der ganze Namensraum `pulse.host.*` gehört dem Main-Prozess (Zugangsdaten,
  * Login, aktive Welt, Backup-Zeitpunkt); der Renderer liest keinen davon —
- * er bekommt den bereinigten Zustand über die `host:*`-Kanäle. */
+ * er bekommt den bereinigten Zustand über die `host:*`-Kanäle.
+ *
+ * `custom_servers` (LEGACY-Stream-Keys, s. oben) ist verschlüsselt, blieb
+ * aber über `store:get` lesbar, solange hier nur das Präfix stand
+ * (Sicherheits-Scan 2026-12-28). Kein Leser im Web und keiner im
+ * Hauptprozess mehr; schreiben darf der Renderer ihn weiter, um ihn beim
+ * Kontowechsel zu leeren (`clearLegacyStreamCredentials`). */
 export function istRendererGesperrt(key: string): boolean {
-  return key.startsWith('pulse.host.');
+  return key.startsWith('pulse.host.') || key === 'custom_servers';
 }
