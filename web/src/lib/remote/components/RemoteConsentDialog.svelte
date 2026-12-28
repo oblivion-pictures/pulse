@@ -16,6 +16,13 @@
   liess — eine Zeile dort heisst seither „darf diesen Rechner wecken und
   steuern", und das gehört in die Freigabeliste selbst, nicht als Nebenwirkung
   einer Zustimmung zu einer einzelnen Anfrage.
+
+  **Seit dem Sicherheits-Scan 2026-12-28 bleibt er auch für Personen zu, wenn
+  die Shell die Zustimmung im Hauptprozess führt** (`remoteSession.nativeFrage`,
+  `desktop/electron/remoteZustimmung.ts`): dann fragt die native Abfrage des
+  Hauptprozesses, und ein zweiter Dialog im Renderer wäre die doppelte
+  Rückfrage — und ließe sich von ihm vorzeigen. Dieser Dialog gilt nur noch
+  ohne diese Brücke: im Browser und in Desktop-Fassungen vor dem 2026-12-28.
 -->
 <script lang="ts">
   import * as Dialog from '$lib/components/ui/dialog/index.js';
@@ -35,8 +42,12 @@
   // Dialog (`geraeteanbindung.ts::geraeteEntscheid`). Die
   // Phase bleibt bis zum Server-Echo auf 'incoming' — ohne diese Bedingung
   // stünde der Dialog einen Umlauf lang da und verschwände von selbst wieder,
-  // was aussieht wie ein Fehler und zum Klicken einlädt.
-  let open = $derived(remoteSession.phase === 'incoming' && !remoteSession.selbsttaetig);
+  // was aussieht wie ein Fehler und zum Klicken einlädt. Ebenso nicht, solange
+  // der Hauptprozess selbst fragt (`nativeFrage`): die Phase steht dann auf
+  // 'incoming', bis die native Abfrage beantwortet ist.
+  let open = $derived(
+    remoteSession.phase === 'incoming' && !remoteSession.selbsttaetig && !remoteSession.nativeFrage,
+  );
   let peer = $derived(gegenstelle(remoteSession.peerUserId));
   let herkunft = $derived(ort(remoteSession.channelId));
 
@@ -60,7 +71,7 @@
 
   function accept(): void {
     quittiert = remoteSession.sessionId;
-    remoteSession.accept();
+    void remoteSession.accept();
   }
 
   function deny(): void {

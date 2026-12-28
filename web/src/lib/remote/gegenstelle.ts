@@ -59,6 +59,29 @@ export function gegenstelle(userId: string | null): Gegenstelle {
   };
 }
 
+/**
+ * Kurz auf die Nutzerdaten der Gegenstelle warten — für die native Abfrage
+ * des Hauptprozesses (seit 2026-12-28). Der Renderer-Dialog rendert nach,
+ * sobald sie da sind; die native Abfrage kann das nicht, und „Unbekanntes
+ * Konto“ auf die Frage, wer den Rechner übernehmen will, hieße die Frage
+ * ohne die eine Angabe stellen, auf die es ankommt.
+ *
+ * Höchstens `maxMs`, in kleinen Schritten (der Abruf ist auf 50 ms entprellt,
+ * `userCache.queue`): die Anfrage gilt beim Gateway nur 30 s. Danach gilt,
+ * was gilt — unbekannt bleibt unbekannt, und der Hauptprozess fragt
+ * „Jemand“.
+ */
+export async function gegenstelleGeladen(
+  userId: string | null,
+  maxMs = 800,
+): Promise<Gegenstelle> {
+  const frist = Date.now() + maxMs;
+  while (userId && !userCache.get(userId) && Date.now() < frist) {
+    await new Promise((aufloesen) => setTimeout(aufloesen, 40));
+  }
+  return gegenstelle(userId);
+}
+
 export type Ort = { community: string; kanal: string } | null;
 
 /**

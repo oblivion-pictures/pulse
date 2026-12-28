@@ -45,6 +45,8 @@ import {
 import { playerManager, recordingDir, shadowClipPath } from './player';
 import { auftragLesen, EingabeWeiche, erfassungSchalten } from './remoteInput';
 import { RemoteEingabe } from './remoteInputHost';
+import { istHauptfenster } from './remoteZustimmung';
+import { wireRemoteZustimmung } from './remoteZustimmungVerdrahtung';
 import { pushZielErlaubt } from './pushZiel';
 import { EingabeLaufzeit } from './eingabeLaufzeit';
 import { logSidecar } from './sidecar-log';
@@ -1600,7 +1602,10 @@ function fernsteuerungAufraeumen(grund: string): void {
   ablageAufraeumen();
   const offen = remoteEingabe.offen();
   const angemeldet = eingabeWeiche.angemeldet();
-  if (offen.length === 0 && angemeldet.length === 0) return;
+  // Eine Zustimmung ohne Frames zählt als offen: der neugeladene Renderer
+  // führt keine Sitzung mehr, und die sollte im Hauptprozess auch keine mehr
+  // haben (`remoteEingabe.zustimmen` setzt sie VOR dem ersten Frame).
+  if (offen.length === 0 && angemeldet.length === 0 && !remoteEingabe.zustimmungOffen()) return;
   console.log('[fernsteuerung] aufgeraeumt wegen', grund, { offen, angemeldet });
   void remoteEingabe.beenden(); // Host: alles Gedrueckte freigeben
   // Steuernder: die ERFASSUNG im Player-Fenster ausschalten (Bughunt R2).
@@ -1707,9 +1712,14 @@ function wireSidecar(): void {
   // — der Hauptprozess führt Buch darüber, welche Plätze eine Eingabe-Sitzung
   // haben, damit „alles loslassen" beim Ende genau die erreicht und keinen
   // Sidecar startet, der nichts zu tun hat (s. `remoteInputHost.ts`).
+  //
+  // Sicherheits-Scan 2026-12-28: `frames` nimmt nur noch die Sitzung an, der
+  // der Hauptprozess über `sidecar:remoteConsent` zugestimmt hat, und alle
+  // Fernsteuer-Kanäle hören nur auf den Hauptrahmen des Hauptfensters.
   ipcMain.handle(
     'sidecar:remoteInput',
-    (_e, slot: unknown, sessionId: unknown, frames: unknown, hostAktiv: unknown, t: unknown) => {
+    (e, slot: unknown, sessionId: unknown, frames: unknown, hostAktiv: unknown, t: unknown) => {
+      if (!istHauptfenster(mainWindow, e)) return { ok: false, error: 'forbidden' };
       // Laufzeit des Eingabewegs, eine Zeile je Minute (`eingabeLaufzeit.ts`).
       // In die `sidecar.log`, weil nur sie mit dem Diagnose-Upload in die Cloud
       // kommt — die Konsole des Renderers hat im verpackten Build keinen Abnehmer.
@@ -1719,11 +1729,15 @@ function wireSidecar(): void {
       return remoteEingabe.frames(slot, sessionId, frames, hostAktiv === true);
     },
   );
-  ipcMain.handle('sidecar:remoteInputEnd', () => {
+  ipcMain.handle('sidecar:remoteInputEnd', (e) => {
+    if (!istHauptfenster(mainWindow, e)) return { ok: false, error: 'forbidden' };
     const zeile = eingabeLaufzeit.faellig(Date.now(), true);
     if (zeile) logSidecar('lifecycle', zeile);
     return remoteEingabe.beenden();
   });
+  // Die Kanäle dazu — die Zustimmung zu EINER Sitzung und der Dauerschalter
+  // „Steuern erlauben" — stehen in `remoteZustimmungVerdrahtung.ts`.
+  wireRemoteZustimmung({ fenster: () => mainWindow, remoteEingabe });
 
   // macOS: die Liste einer Systemfreigabe aufschlagen (Bedienungshilfen bzw.
   // Eingabeüberwachung). Der Renderer schickt nur den Schlüssel, die Adresse

@@ -148,6 +148,21 @@ contextBridge.exposeInMainWorld('pulse', {
     /** Sitzungsende — der Sidecar gibt alles Gedrueckte frei (sonst klemmt eine
      *  Taste). Idempotent, und ohne Frames zuvor folgenlos. */
     remoteInputEnd: (): Promise<unknown> => ipcRenderer.invoke('sidecar:remoteInputEnd'),
+    /** Die Zustimmung des HAUPTPROZESSES zur Fernsteuerung EINER Sitzung holen
+     *  (seit 2026-12-28, `remoteZustimmung.ts`): native Abfrage an die Person
+     *  oder — `automatisch`, Standplatz-Geraet — der Dauerschalter. Erst nach
+     *  `{ok:true}` nimmt `remoteInput` Frames dieser Sitzung an. Der Renderer
+     *  reicht nur Kennung und bereinigten Namen; gefragt und entschieden wird
+     *  im Hauptprozess. */
+    remoteConsent: (sessionId: string, name: string, automatisch: boolean): Promise<unknown> =>
+      ipcRenderer.invoke('sidecar:remoteConsent', sessionId, name, automatisch === true),
+    /** Den Dauerschalter „Steuern erlauben" setzen — einschalten nur nach der
+     *  nativen Abfrage, ausschalten immer. Antwort traegt den gueltigen Stand. */
+    remoteSteuerErlaubnis: (aktiv: boolean, gueltigBis?: number | null): Promise<unknown> =>
+      ipcRenderer.invoke('sidecar:remoteSteuerErlaubnis', aktiv === true, gueltigBis ?? null),
+    /** Den Dauerschalter lesen, wie der Hauptprozess ihn sieht — abgelaufen
+     *  heisst aus. */
+    remoteSteuerStatus: (): Promise<unknown> => ipcRenderer.invoke('sidecar:remoteSteuerStatus'),
 
     /** Subscribe to sidecar events (`{ev:..,...}`). Returns an unsubscribe fn.
      *  The renderer-supplied `cb` is invoked from inside this bridge function —
