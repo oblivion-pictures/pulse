@@ -138,6 +138,9 @@ async def webauthn_register_verify(
     # nicht erfahren, ob sein Ticket noch gueltig waere. Begruendung an
     # `WebAuthnRegisterVerifyIn.password` — ein untergeschobener Schluessel ist
     # eine dauerhafte Kontouebernahme, die ein Passwortwechsel nicht aufhebt.
+    # Je-Konto-Bremse davor (Sicherheits-Scan 2026-12-28), eigenes Fach: die
+    # Bremse unten zaehlt den ZWEITEN Faktor, und der behaelt sein Budget.
+    await _check_account_rate(request, "webauthn_register_passwort", str(current.id))
     if not await asyncio.to_thread(verify_password, payload.password, current.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
     # TOTP-Konten: zweiter Faktor wie beim Abschalten von TOTP (Begründung an

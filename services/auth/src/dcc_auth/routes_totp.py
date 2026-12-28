@@ -133,7 +133,10 @@ async def totp_verify_setup(
     # Passwort wie beim Abschalten (s. `totp_disable`): ein gestohlenes
     # Zugangs-Token allein darf die Anmeldung dieses Kontos nicht umbauen. Ein
     # untergeschobenes TOTP-Geraet sperrt den echten Inhaber beim naechsten
-    # Login aus, und einen Admin-Weg zurueck gibt es nicht.
+    # Login aus, und einen Admin-Weg zurueck gibt es nicht. Die Je-Konto-Bremse
+    # gehoert dazu wie dort (Sicherheits-Scan 2026-12-28): sonst riet ein
+    # gestohlenes Token das Passwort ueber wechselnde IP.
+    await _check_account_rate(request, "totp_verify_setup", str(current.id))
     if not await asyncio.to_thread(verify_password, payload.password, current.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
 
