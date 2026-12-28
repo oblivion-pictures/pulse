@@ -758,6 +758,13 @@ build_run_args() {
   RUN_ARGS+=( -p 7882-7892:7882-7892/udp -p 7881:7881/tcp
               -p 3478:3478/tcp -p 3478:3478/udp
               -p 1936:1936/tcp -p 8189:8189/udp )
+  # Härtung (Mirror infra/self-host/docker-compose.yml): keine neuen Rechte,
+  # alle Fähigkeiten weg bis auf die sieben, die s6 und die Init-Skripte
+  # brauchen. Am Allinone-Bild nachgemessen (2026-11-04, s. dort); ohne diese
+  # Zeilen lief der Installer-Container mit den vollen Docker-Standardrechten.
+  RUN_ARGS+=( --security-opt no-new-privileges:true --cap-drop ALL
+              --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE
+              --cap-add FOWNER --cap-add KILL --cap-add NET_BIND_SERVICE )
 
   case "$MODE" in
     greenfield)

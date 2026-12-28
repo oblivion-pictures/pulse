@@ -178,8 +178,12 @@ web/.cert/
 # Signier- und Push-Schlüssel, egal wo sie liegen (Gegenprüfung des
 # Security-Audits, 2026-11-05: außerhalb von packaging/android/ und secrets/
 # griff bis dahin keine Regel — ein unter mobile/ abgelegter APNs-Schlüssel wäre
-# ohne Warnung mitgekommen).
+# ohne Warnung mitgekommen). PEM- und Key-Dateien seit dem Sicherheits-Scan
+# 2026-12-28: certs/ und web/.cert/ oben sind Verzeichnisregeln, eine einzelne
+# .pem- oder .key-Datei woanders fiel durch.
 *.p8
+*.pem
+*.key
 *.p12
 *.pfx
 *.keystore
