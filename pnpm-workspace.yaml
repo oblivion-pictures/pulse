@@ -27,3 +27,16 @@ allowBuilds:
   esbuild: true
   7zip-bin: true
   electron-winstaller: true
+
+# Transitive Abhängigkeiten des Auto-Updaters (electron-updater → builder-util-
+# runtime → js-yaml, semver) — in der ausgelieferten App, nicht nur im
+# Build-Werkzeug. Die eingesperrten Versionen trugen Advisories
+# (Sicherheits-Scan 2026-12-28). Die Bereiche der Eltern lassen die behobenen
+# Versionen zu; pnpm löst eine eingesperrte Abhängigkeit aber erst neu auf,
+# wenn sich ihre ändert — deshalb hier festgehalten.
+overrides:
+  "js-yaml@4": "^4.3.3"
+  "semver@5": "^5.7.3"
+  "semver@7": "^7.8.6"
+  "builder-util-runtime@9": "^9.7.0"
+  "devalue@5": "^5.9.3"
