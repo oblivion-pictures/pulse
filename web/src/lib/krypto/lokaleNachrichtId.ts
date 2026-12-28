@@ -35,10 +35,26 @@
 const ZEIT_STELLEN = 13;
 const ZUFALL_STELLEN = 6;
 
+/**
+ * Ziffern aus der Zufallsquelle des Systems, nicht aus `Math.random` — dessen
+ * Zustand ist vorhersagbar (Sicherheits-Scan 2026-12-28). Mit Verwerfungsauswahl:
+ * 256 ist nicht ohne Rest durch 10 teilbar — ohne Grenze kaemen die Ziffern
+ * 0 bis 5 auf 26, die Ziffern 6 bis 9 aber nur auf 25 Bytes.
+ */
+function zufaelligeZiffern(stellen: number): string {
+  const grenze = 256 - (256 % 10);
+  let ziffern = '';
+  while (ziffern.length < stellen) {
+    const bytes = new Uint8Array(stellen - ziffern.length);
+    globalThis.crypto.getRandomValues(bytes);
+    for (const byte of bytes) {
+      if (byte < grenze) ziffern += String(byte % 10);
+    }
+  }
+  return ziffern;
+}
+
 export function lokaleNachrichtId(): string {
   const zeit = Date.now().toString().padStart(ZEIT_STELLEN, '0');
-  const zufall = Math.floor(Math.random() * 10 ** ZUFALL_STELLEN)
-    .toString()
-    .padStart(ZUFALL_STELLEN, '0');
-  return zeit + zufall;
+  return zeit + zufaelligeZiffern(ZUFALL_STELLEN);
 }
