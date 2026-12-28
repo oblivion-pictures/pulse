@@ -2,6 +2,17 @@
   "_comment": "Pulse-Changelog. Neuester Eintrag zuerst. Wird beim Update-Reload einmalig als nicht-blockierender Toast unten rechts gezeigt, sobald der User eingeloggt ist (siehe web/src/lib/components/ChangelogGate.svelte + ChangelogToast.svelte). Pflege-Regeln: CLAUDE.md → 'Changelog'. Stil pro Eintrag wird vor jedem Push mit dem User abgestimmt. KEINE Emojis, nirgends.",
   "entries": [
     {
+      "id": "2026-12-28",
+      "date": "2026-12-28",
+      "style": "Sachlich",
+      "title": "Fernsteuerung: Die Zustimmung fragt die Desktop-App ab",
+      "items": [
+        "Fragt jemand an, deinen Rechner fernzusteuern, öffnet sich jetzt ein eigenes Fenster der Desktop-App und fragt, wer den Rechner übernehmen darf — mit „Ablehnen“ und „Erlauben“. Dieses Fenster gehört zur App selbst; was im Anwendungsfenster läuft, kann es nicht umgehen.",
+        "Bei Remote-Rechnern liegt der Schalter „Steuern erlauben“ ebenfalls in der Desktop-App; beim Einschalten fragt Pulse einmal nach. Nach dem Update ist der Schalter aus und muss am jeweiligen Rechner einmal neu eingeschaltet werden.",
+        "Wirksam mit der nächsten Version der Desktop-App."
+      ]
+    },
+    {
       "id": "2026-11-26",
       "date": "2026-11-26",
       "style": "Sachlich",

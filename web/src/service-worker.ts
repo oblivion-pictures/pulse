@@ -215,7 +215,7 @@ sw.addEventListener('push', (event) => {
       if (dnd) return;
       return sw.registration.showNotification(title, {
         body,
-        icon: payload.icon ?? '/pulse-mark.svg',
+        icon: meldungsIcon(payload.icon),
         badge: '/pulse-mark-white.svg',
         tag,
         // Re-fire the OS-level UI even when the same tag is reused (multiple
@@ -244,6 +244,23 @@ function istInAppZiel(u: string | null | undefined): u is string {
   return (
     typeof u === 'string' && u.startsWith('/') && !u.startsWith('//') && !u.includes('\\')
   );
+}
+
+// Sicherheits-Scan 2026-12-28: `icon` kommt aus der Push-Payload, und der
+// Browser lädt es als Bild — eine fremde Adresse wäre ein Auftruf an einen
+// Dritten. Nur was am eigenen Ursprung liegt, sonst das Pulse-Zeichen.
+// Spiegel-Inline-Kopie von $lib/notifications/meldungsIcon.ts (dort + Tests) —
+// synchron halten.
+const MELDUNGS_ICON = '/pulse-mark.svg';
+function meldungsIcon(wert: string | null | undefined): string {
+  if (!wert) return MELDUNGS_ICON;
+  try {
+    return new URL(wert, sw.location.origin).origin === sw.location.origin
+      ? wert
+      : MELDUNGS_ICON;
+  } catch {
+    return MELDUNGS_ICON;
+  }
 }
 
 sw.addEventListener('notificationclick', (event) => {

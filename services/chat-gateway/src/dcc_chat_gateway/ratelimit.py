@@ -41,6 +41,12 @@ _RULES: dict[str, tuple[int, float]] = {
     # nicht gegen den Menschen: jeder Aufruf schreibt eine Zeile, und die
     # Liste im Dialog wuerde bei tausenden unbrauchbar.
     "attach": (20, 60.0),           # 20 upload-URL requests / minute
+    # Namens-Auflösung (GET /users): ein DB-Lookup je Aufruf, ohne Bremse
+    # dauerhaft hämmerbar und ein Weg, die Konten der Instanz je Kennung
+    # durchzugehen (Sicherheits-Scan 2026-12-28). Weit bemessen: der Client
+    # bündelt unbekannte Kennungen (50 ms), auch ein voller Kanal kommt auf
+    # wenige Dutzend Abrufe je Minute.
+    "users_aufloesen": (300, 60.0),
     # Verbrauchsfreie Bündel-Leserate (Bughunt 2026-09-23, zweiter Lauf):
     # liefert Schlüssel-Material an Freunde — ohne Bremse dauerhaft hämmerbar
     # (bis 4 DB-Lookups je Aufruf). Das Claim-Budget deckt nur OTK-Verbrauch.
@@ -129,6 +135,19 @@ _RULES: dict[str, tuple[int, float]] = {
     # Kanalhistorie in der größten Tabelle des Schemas, as-you-type getippt.
     # 30/Minute: ein Mensch tippt seine Suche aus, kein Skript.
     "dm_search": (30, 60.0),
+    # Archiv-Einlieferung (Security-Scan 2026-10-24): ``POST /archiv`` nimmt
+    # bis 2000 Zeilen und 100 Wraps JE ANFRAGE an — ohne Bremse der billigste
+    # DB-Churn-Generator des Dienstes, nach dem Muster der Postfach-Bremse
+    # (``message``), nur gröber, weil ein Aufruf gleich einen ganzen Batch
+    # schreibt. 30/Minute: der Hintergrund-Sync liefert in Batches, aber
+    # nicht im Sekundentakt.
+    "archiv_einliefern": (30, 60.0),
+    # Schlüssel-Abholung (Security-Scan 2026-10-24): ``POST /keys/claim``
+    # fragt bis 64 Ziele je Aufruf ab (je Ziel Bundel-SELECTs, je Gerät
+    # OTK-SELECT+DELETE) und war ungedrosselt wiederholbar. Das OTK-Budget
+    # deckt nur den Einmalschlüssel-Verbrauch, nie die Last — dieselbe Lücke
+    # wie bei ``keys_buendel_auskunft`` (Bughunt 2026-09-23).
+    "keys_claim": (30, 60.0),
 }
 
 

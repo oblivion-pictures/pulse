@@ -40,11 +40,48 @@ def test_untrusted_peer_ignores_xff(_trusted):
     assert client_ip_mod.client_ip(req) == "203.0.113.7"
 
 
-def test_trusted_loopback_peer_uses_first_xff_hop(_trusted):
-    """Self-Host: Caddy im selben Container verbindet via loopback."""
+def test_trusted_loopback_peer_takes_rightmost_untrusted_hop(_trusted):
+    """Self-Host: Caddy im selben Container verbindet via loopback. Gewertet
+    wird von rechts der erste Eintrag, der kein vertrauenswürdiger Proxy ist
+    (Sicherheits-Scan 2026-12-28) — hier der rechte, denn das /24 ist nicht
+    vertraut."""
     _trusted("127.0.0.1,::1")
     req = _request("127.0.0.1", xff="198.51.100.9, 10.0.6.2")
+    assert client_ip_mod.client_ip(req) == "10.0.6.2"
+
+
+def test_client_supplied_left_hop_cannot_choose_the_bucket(_trusted):
+    """Ein zweiter Proxy hängt an (nginx ``$proxy_add_x_forwarded_for``): links
+    steht, was der Client mitbringt, rechts die bezeugte Adresse. Der linke
+    Eintrag darf den Bucket nicht mehr wählen — vorher tat er es."""
+    _trusted("127.0.0.1,::1,10.0.6.0/24")
+    for spoof in ("1.2.3.4", "5.6.7.8"):
+        req = _request("10.0.6.3", xff=f"{spoof}, 198.51.100.9")
+        assert client_ip_mod.client_ip(req) == "198.51.100.9", spoof
+
+
+def test_chain_of_trusted_proxies_walks_to_the_client(_trusted):
+    """Cloud: Caddy (Bridge-IP, vertraut) → nginx → Gateway. Bezeugt ist der
+    Client links vom Caddy."""
+    _trusted("10.0.6.0/24,172.18.0.0/16")
+    req = _request("10.0.6.3", xff="198.51.100.9, 172.18.0.5")
     assert client_ip_mod.client_ip(req) == "198.51.100.9"
+
+
+def test_only_trusted_hops_take_leftmost_origin(_trusted):
+    """Nur vertrauenswürdige Stationen: die linkeste ist der Ursprung, so weit
+    er sich bezeugen lässt."""
+    _trusted("10.0.6.0/24")
+    req = _request("10.0.6.3", xff="10.0.6.9, 10.0.6.7")
+    assert client_ip_mod.client_ip(req) == "10.0.6.9"
+
+
+def test_hop_that_is_no_address_ends_the_chain_fail_closed(_trusted):
+    """Rechts steht keine Adresse: die Kette ist zu Ende, und es gilt die
+    Socket-Adresse — nicht ein Wert, den jemand erfinden konnte."""
+    _trusted("127.0.0.1")
+    req = _request("127.0.0.1", xff="198.51.100.9, quatsch")
+    assert client_ip_mod.client_ip(req) == "127.0.0.1"
 
 
 def test_trusted_cidr_matches_bridge_subnet(_trusted):

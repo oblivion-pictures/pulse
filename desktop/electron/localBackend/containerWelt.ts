@@ -19,7 +19,22 @@ export const DATA_VOLUME = 'pulse-host-data';
 // besitzt — so bleibt die bestehende Installation ohne Migration erhalten.
 let containerWelt: string | null = null;
 
+/** Ist `userId` eine Cloud-Konto-ID, wie sie in einer Welt-Kennung stehen darf:
+ *  nur Ziffern, 1 bis 20 Stellen (die Spalte ist BIGINT)? */
+export function istKontoId(userId: string): boolean {
+  return /^[0-9]{1,20}$/.test(userId);
+}
+
+/** `null` (Legacy-Welt) oder `u` + Konto-ID — sonst `false`. Die Kennung steht
+ *  wörtlich in Container- und Volume-Namen sowie — gespiegelt in
+ *  `nativeBackendManager.ts` — im Datenverzeichnis; alles andere weisen beide
+ *  Setter ab (Sicherheits-Scan 2026-12-28). */
+export function istWeltSchluessel(key: string | null): boolean {
+  return key === null || (key.startsWith('u') && istKontoId(key.slice(1)));
+}
+
 export function setzeContainerWelt(key: string | null): void {
+  if (!istWeltSchluessel(key)) throw new Error('unerlaubte Welt-Kennung');
   containerWelt = key;
 }
 

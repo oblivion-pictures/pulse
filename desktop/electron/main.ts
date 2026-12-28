@@ -45,6 +45,8 @@ import {
 import { playerManager, recordingDir, shadowClipPath } from './player';
 import { auftragLesen, EingabeWeiche, erfassungSchalten } from './remoteInput';
 import { RemoteEingabe } from './remoteInputHost';
+import { istHauptfenster } from './remoteZustimmung';
+import { wireRemoteZustimmung } from './remoteZustimmungVerdrahtung';
 import { pushZielErlaubt } from './pushZiel';
 import { EingabeLaufzeit } from './eingabeLaufzeit';
 import { logSidecar } from './sidecar-log';
@@ -61,9 +63,10 @@ import { wireClipboard } from './clipboard';
 import { startUpdater } from './updater';
 import { wireGlobalShortcuts } from './shortcuts';
 import { handleDeepLink, extractPulseUrl, takePendingInvite, isValidFqdn } from './deeplink';
+import { istErlaubtesZiel } from './navZiel';
 import { HostLifecycle } from './hostLifecycle';
 import type { HostDeps } from './hostLifecycle';
-import { ContainerBackendManager, resolveImage, HOST_HTTP_PORT, setzeContainerWelt } from './localBackend/containerBackendManager';
+import { ContainerBackendManager, resolveImage, HOST_HTTP_PORT, setzeContainerWelt, istKontoId } from './localBackend/containerBackendManager';
 import { NativeBackendManager, setzeNativeWelt } from './localBackend/nativeBackend/nativeBackendManager';
 import { NATIVE_PORTS } from './localBackend/nativeBackend/types';
 import { wslReady, installWslErgebnis, inFlatpak } from './localBackend/containerRuntime';
@@ -380,6 +383,16 @@ function createWindow(): void {
       _openExternalIfWebUrl(url);
     }
   });
+  // Security-Scan 2026-10-24: HTTP-Redirects (30x) lösen `will-navigate`
+  // NICHT aus — nur `will-redirect`. Ohne diesen Guard hätte eine per
+  // Redirect umgeleitete fremde Origin still mit Preload/Bridge geladen
+  // werden können; derselbe Origin-Guard wie bei will-navigate.
+  mainWindow.webContents.on('will-redirect', (e, url) => {
+    if (!_isAllowedOrigin(url)) {
+      e.preventDefault();
+      _openExternalIfWebUrl(url);
+    }
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!_isAllowedOrigin(url)) {
       _openExternalIfWebUrl(url);
@@ -415,6 +428,14 @@ function createWindow(): void {
   mainWindow.webContents.on('did-create-window', (child, { url }) => {
     if (url) void child.loadURL(url);
     child.webContents.on('will-navigate', (e, navUrl) => {
+      if (!_isAllowedOrigin(navUrl)) {
+        e.preventDefault();
+        _openExternalIfWebUrl(navUrl);
+      }
+    });
+    // Redirect-Guard wie im Hauptfenster (Security-Scan 2026-10-24): auch
+    // das Kindfenster kann per 30x auf eine fremde Origin umgeleitet werden.
+    child.webContents.on('will-redirect', (e, navUrl) => {
       if (!_isAllowedOrigin(navUrl)) {
         e.preventDefault();
         _openExternalIfWebUrl(navUrl);
@@ -550,6 +571,14 @@ async function captureAuthTokens(win: BrowserWindow): Promise<void> {
  *  für Wege ohne Navigation (z.B. Session war beim Start schon gültig). */
 function startLoginWatch(win: BrowserWindow, loginOrigin: string): void {
   let done = false;
+  // Security-Scan 2026-10-24: Der Origin, gegen den onNav unten prüft —
+  // normalisiert, weil loginOrigin aus unterschiedlichen Quellen kommt
+  // (TARGET_URL beim Boot, realmOrigin() aus host:login, teils mit Pfad).
+  // Unparsebares bleibt roh → der URL-Vergleich scheitert dann fail-closed.
+  let erlaubterLoginOrigin = loginOrigin;
+  try {
+    erlaubterLoginOrigin = new URL(loginOrigin).origin;
+  } catch { /* roh lassen — istErlaubtesZiel lehnt dann alles ab */ }
   const toServer = async () => {
     if (done || win.isDestroyed()) return;
     done = true;
@@ -561,9 +590,12 @@ function startLoginWatch(win: BrowserWindow, loginOrigin: string): void {
     void win.loadFile(path.join(__dirname, 'server.html'));
   };
   const onNav = (_e: unknown, url: string) => {
-    try {
-      if (new URL(url).pathname.startsWith('/app')) toServer();
-    } catch { /* unparsebare URL → ignorieren */ }
+    // Security-Scan 2026-10-24: Pfad allein reicht nicht — eine (per 30x-
+    // Redirect) umgeleitete FREMDE Origin mit Pfad /app wäre sonst als
+    // Login-Erfolg gewertet worden und captureAuthTokens hätte deren
+    // „Tokens" übernommen. Origin UND Pfad, dieselbe Quelle der Wahrheit
+    // wie _isAllowedOrigin (Rechnung testbar in navZiel.ts).
+    if (istErlaubtesZiel(url, erlaubterLoginOrigin)) toServer();
   };
   win.webContents.on('did-navigate-in-page', onNav);
   win.webContents.on('did-navigate', onNav);
@@ -639,6 +671,8 @@ function wireHost(getWin: () => Electron.BrowserWindow | null): void {
   // die alte Welt (Daten bleiben im Volume), die des neuen Kontos kommt dran.
   const legacyCreds = loadCreds(hostStore);
   let weltUser: string | null = (storeGet('pulse.host.weltUser') as string | undefined) ?? null;
+  // Keine Konto-ID in bekannter Form (Sicherheits-Scan 2026-12-28): ohne Suffix bleiben, bis das nächste /me die Welt setzt.
+  if (!istKontoId(weltUser ?? '')) weltUser = null;
   let creds: BootstrapCreds | null = null;
   /** Jede creds-Änderung läuft hierdurch: der Manager braucht den aktuellen
    *  Stand für den Abschieds-Call beim Stopp — auch wenn er den Container
@@ -687,6 +721,8 @@ function wireHost(getWin: () => Electron.BrowserWindow | null): void {
     return lauf;
   }
   async function wendeBenutzerAnJetzt(userId: string): Promise<void> {
+    // Die Konto-ID wird Teil von Container- und Verzeichnisnamen — sonst bleibt die Welt, wie sie ist.
+    if (!istKontoId(userId)) return;
     const legacy = loadCreds(hostStore);
     const gehoertLegacy = String(legacy?.ownerId ?? '') === userId;
     const alteWelt = aktiveContainerWelt;
@@ -1047,13 +1083,16 @@ function wireHost(getWin: () => Electron.BrowserWindow | null): void {
     // vollständigen Zugangsdaten (client_secret, Tunnel-Token).
     console.log('[provision] fertig:', result.ok ? `ok, Instanz ${result.creds.instanceId}` : 'nicht ok');
     if (result.ok) {
+      const ownerId = String(result.creds.ownerId);
+      // Unbekannte Form der Konto-ID: keine Welt anlegen, nichts speichern.
+      if (!istKontoId(ownerId)) return { ok: false, error: 'provision_ohne_konto_id' };
       setCreds(result.creds);
       // Bestands-Welt bleibt am Legacy-Schlüssel (suffix-lose Namen); jedes
       // andere Konto bekommt eigene Creds + eine eigene Welt.
       const legacyOwner = String(loadCreds(hostStore)?.ownerId ?? '');
-      if (legacyOwner === String(result.creds.ownerId)) saveCreds(hostStore, result.creds);
-      saveCredsFuer(hostStore, String(result.creds.ownerId), result.creds);
-      weltUser = String(result.creds.ownerId);
+      if (legacyOwner === ownerId) saveCreds(hostStore, result.creds);
+      saveCredsFuer(hostStore, ownerId, result.creds);
+      weltUser = ownerId;
       storeSet('pulse.host.weltUser', weltUser);
       // Container- UND native Welt plus der Merker, welche Welt der Manager
       // sieht — sonst startete nativ ein „Einrichten" vor dem ersten /me in
@@ -1600,7 +1639,10 @@ function fernsteuerungAufraeumen(grund: string): void {
   ablageAufraeumen();
   const offen = remoteEingabe.offen();
   const angemeldet = eingabeWeiche.angemeldet();
-  if (offen.length === 0 && angemeldet.length === 0) return;
+  // Eine Zustimmung ohne Frames zählt als offen: der neugeladene Renderer
+  // führt keine Sitzung mehr, und die sollte im Hauptprozess auch keine mehr
+  // haben (`remoteEingabe.zustimmen` setzt sie VOR dem ersten Frame).
+  if (offen.length === 0 && angemeldet.length === 0 && !remoteEingabe.zustimmungOffen()) return;
   console.log('[fernsteuerung] aufgeraeumt wegen', grund, { offen, angemeldet });
   void remoteEingabe.beenden(); // Host: alles Gedrueckte freigeben
   // Steuernder: die ERFASSUNG im Player-Fenster ausschalten (Bughunt R2).
@@ -1707,9 +1749,14 @@ function wireSidecar(): void {
   // — der Hauptprozess führt Buch darüber, welche Plätze eine Eingabe-Sitzung
   // haben, damit „alles loslassen" beim Ende genau die erreicht und keinen
   // Sidecar startet, der nichts zu tun hat (s. `remoteInputHost.ts`).
+  //
+  // Sicherheits-Scan 2026-12-28: `frames` nimmt nur noch die Sitzung an, der
+  // der Hauptprozess über `sidecar:remoteConsent` zugestimmt hat, und alle
+  // Fernsteuer-Kanäle hören nur auf den Hauptrahmen des Hauptfensters.
   ipcMain.handle(
     'sidecar:remoteInput',
-    (_e, slot: unknown, sessionId: unknown, frames: unknown, hostAktiv: unknown, t: unknown) => {
+    (e, slot: unknown, sessionId: unknown, frames: unknown, hostAktiv: unknown, t: unknown) => {
+      if (!istHauptfenster(mainWindow, e)) return { ok: false, error: 'forbidden' };
       // Laufzeit des Eingabewegs, eine Zeile je Minute (`eingabeLaufzeit.ts`).
       // In die `sidecar.log`, weil nur sie mit dem Diagnose-Upload in die Cloud
       // kommt — die Konsole des Renderers hat im verpackten Build keinen Abnehmer.
@@ -1719,11 +1766,15 @@ function wireSidecar(): void {
       return remoteEingabe.frames(slot, sessionId, frames, hostAktiv === true);
     },
   );
-  ipcMain.handle('sidecar:remoteInputEnd', () => {
+  ipcMain.handle('sidecar:remoteInputEnd', (e) => {
+    if (!istHauptfenster(mainWindow, e)) return { ok: false, error: 'forbidden' };
     const zeile = eingabeLaufzeit.faellig(Date.now(), true);
     if (zeile) logSidecar('lifecycle', zeile);
     return remoteEingabe.beenden();
   });
+  // Die Kanäle dazu — die Zustimmung zu EINER Sitzung und der Dauerschalter
+  // „Steuern erlauben" — stehen in `remoteZustimmungVerdrahtung.ts`.
+  wireRemoteZustimmung({ fenster: () => mainWindow, remoteEingabe });
 
   // macOS: die Liste einer Systemfreigabe aufschlagen (Bedienungshilfen bzw.
   // Eingabeüberwachung). Der Renderer schickt nur den Schlüssel, die Adresse

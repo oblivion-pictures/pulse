@@ -15,13 +15,14 @@ the same ``userCache`` code path works in both modes.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dcc_chat_gateway.config import get_settings
 from dcc_chat_gateway.db import get_session
 from dcc_chat_gateway.models.moderation import CachedUserProfile
+from dcc_chat_gateway.ratelimit import check as ratelimit_check
 from dcc_chat_gateway.security import AuthenticatedUser, get_current_user
 
 router = APIRouter()
@@ -60,10 +61,12 @@ async def resolve_users(
 
     Unknown ids are omitted (the client tombstones them). Requires a valid
     session token — any instance member — but no per-guild gate, since name
-    resolution spans channels, voice and DMs. ``current_user`` is unused beyond
-    that auth gate.
+    resolution spans channels, voice and DMs. Bounded per user
+    (``ratelimit.py``: ``users_aufloesen``) so a script can no longer hammer
+    the lookup or walk the instance's known accounts at will.
     """
-    _ = current_user  # auth gate only
+    if not ratelimit_check("users_aufloesen", current_user.id):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail="rate limit exceeded")
     parsed: list[int] = []
     for raw in ids.split(","):
         token = raw.strip()

@@ -1,5 +1,7 @@
 /target
-/Cargo.lock
+# Cargo.lock ist EINGECHECKT (Sicherheits-Scan 2026-12-28): Win, Linux und der
+# Player bringen ihres mit, nur macOS löste seine Abhängigkeiten beim Bauen —
+# jeder Build konnte andere Versionen erwischen.
 # FFmpeg-LGPL distribution for macOS arm64 is fetched reproducibly (see README
 # "FFmpeg") — not committed.
 /ffmpeg-dist

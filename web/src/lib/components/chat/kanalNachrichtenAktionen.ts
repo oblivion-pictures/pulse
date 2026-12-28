@@ -17,6 +17,7 @@ import { confirmDialog } from '$lib/components/feedback/confirm.svelte';
 import { ABLAGE_KANAL_ENABLED } from '$lib/featureFlags';
 import { sendeAblageKanalNachricht } from '$lib/components/chat/ablageKanalSenden';
 import type { Channel, Message } from '$lib/api/types';
+import { zufaelligeHex } from '$lib/utils/uuid';
 import { m as pm } from '$lib/paraglide/messages.js';
 
 export function erstelleKanalNachrichtenAktionen() {
@@ -40,7 +41,7 @@ export function erstelleKanalNachrichtenAktionen() {
       sendeAblageKanalNachricht(guildId, channel.id, text, replyToId, attachmentIds);
       return;
     }
-    const nonce = `n-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const nonce = `n-${Date.now()}-${zufaelligeHex(4)}`;
     const tmpId = `tmp-${nonce}`;
     const cid = channel.id;
     messages.addOptimistic({

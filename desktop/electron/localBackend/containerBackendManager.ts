@@ -57,7 +57,7 @@ export {
 } from './containerEnv.ts';
 export type { RelayZustand };
 export {
-  CONTAINER_NAME, DATA_VOLUME, containerName, datenVolume, setzeContainerWelt, weltVerzeichnis,
+  CONTAINER_NAME, DATA_VOLUME, containerName, datenVolume, istKontoId, setzeContainerWelt, weltVerzeichnis,
 } from './containerWelt.ts';
 
 export class ContainerBackendManager {

@@ -71,6 +71,14 @@ export class RemoteEingabe {
   /** Plaetze, deren Sidecar in DIESER Sitzung schon Frames gesehen hat. */
   readonly #slots = new Set<number>();
   #sitzung: string | null = null;
+  /**
+   * Die Sitzung, der der HAUPTPROZESS zugestimmt hat — hoechstens eine. Seit
+   * dem Sicherheits-Scan 2026-12-28 nimmt `frames` nur noch sie an (s.
+   * `remoteZustimmung.ts`: die native Frage an die Person bzw. der
+   * Dauerschalter am Standplatz-Geraet). Der Renderer nennt eine Sitzung, er
+   * beschafft ihr keine Zustimmung mehr.
+   */
+  #zugestimmt: string | null = null;
   readonly #ruf: SidecarRuf;
   readonly #maxSlots: number;
   readonly #belegt: (slot: number) => boolean;
@@ -122,6 +130,12 @@ export class RemoteEingabe {
     if (typeof sessionId !== 'string' || !sessionId) {
       return { ok: false, error: 'session_id fehlt' };
     }
+    // Ohne Zustimmung des Hauptprozesses kein Frame — und kein Zugriff auf die
+    // Buchfuehrung darunter: eine Sitzung, die niemand zugelassen hat, duerfte
+    // die laufende nicht abwuergen (das waere selbst ein Angriff auf eine
+    // genehmigte Sitzung), und sie duerfte nicht als ihre Nachfolgerin gemerkt
+    // werden.
+    if (this.#zugestimmt !== sessionId) return { ok: false, error: 'keine zustimmung' };
     const liste = gepruefteFrames(frames);
     if (liste === null) {
       return { ok: false, error: `frames: 1..${MAX_FRAMES_PRO_NACHRICHT} Zeichenketten` };
@@ -172,6 +186,7 @@ export class RemoteEingabe {
     const plaetze = [...this.#slots];
     this.#slots.clear();
     this.#sitzung = null;
+    this.#zugestimmt = null;
     let fehler: string | undefined;
     for (const platz of plaetze) {
       // Nur Plaetze mit LAUFENDEM Sidecar (Bughunt R2): `#ruf` spawnt lazy,
@@ -192,9 +207,27 @@ export class RemoteEingabe {
     return fehler ? { ok: false, error: fehler } : { ok: true };
   }
 
+  /**
+   * Der Hauptprozess hat zugestimmt (`remoteZustimmung.ts`). Erst ab jetzt
+   * nimmt [`frames`] diese Sitzung an. Die Zustimmung ersetzt eine fruehere:
+   * es gibt hoechstens eine laufende Host-Sitzung (Gateway-Gate 4054), und
+   * keine darf ueber die naechste hinaus weitergelten. `beenden()` vergisst sie.
+   */
+  zustimmen(sessionId: string): void {
+    this.#zugestimmt = sessionId;
+  }
+
   /** Fuer Tests und Diagnose: welche Plaetze gerade eine Eingabe-Sitzung haben. */
   offen(): number[] {
     return [...this.#slots];
+  }
+
+  /** Liegt eine Zustimmung des Hauptprozesses vor — auch ohne dass schon
+   *  Frames ihrer Sitzung ankamen? Fuer das Aufraeumen beim Neuladen: die
+   *  Buchfuehrung oben ist dann leer, die Zustimmung muesste aber trotzdem
+   *  weg. */
+  zustimmungOffen(): boolean {
+    return this.#zugestimmt !== null;
   }
 
   /** Die Fernsteuerungs-Sitzung, deren Frames zuletzt ankamen (`null` = keine). */

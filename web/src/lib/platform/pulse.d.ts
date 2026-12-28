@@ -86,6 +86,24 @@ export interface PulseSidecarApi {
   /** Sitzungsende — der Sidecar gibt alles Gedrueckte frei. Ohne diesen Ruf
    *  bliebe nach einem Abbruch eine Taste gedrueckt. Idempotent. */
   remoteInputEnd?(): Promise<unknown>;
+  /** Die Zustimmung des HAUPTPROZESSES zur Fernsteuerung EINER Sitzung holen
+   *  (seit 2026-12-28, `desktop/electron/remoteZustimmung.ts`): native Frage
+   *  an die Person oder — `automatisch`, Standplatz-Gerät — der Dauerschalter.
+   *  Erst nach `{ok:true}` nimmt `remoteInput` Frames dieser Sitzung an.
+   *  Antwort `{ok:true}` | `{ok:false, error}`; `error:'notaus'` heisst: das
+   *  Gerät hat den Dauerschalter nicht an. Fehlt in Fassungen vor dem
+   *  2026-12-28, deshalb optional — dann entscheidet weiter der Renderer-Dialog
+   *  allein, und die alte Shell spielt Frames ohne diese Zustimmung ein. */
+  remoteConsent?(sessionId: string, name: string, automatisch: boolean): Promise<unknown>;
+  /** Den Dauerschalter „Steuern erlauben“ setzen — einschalten nur nach der
+   *  nativen Frage des Hauptprozesses (`{ok:false, error:'abgelehnt'}` sonst),
+   *  ausschalten immer. Antwort traegt `{ok, aktiv, gueltigBis}`. Optional wie
+   *  `remoteConsent`. */
+  remoteSteuerErlaubnis?(aktiv: boolean, gueltigBis?: number | null): Promise<unknown>;
+  /** Den Dauerschalter lesen, wie der Hauptprozess ihn sieht
+   *  (`{aktiv, gueltigBis}`; abgelaufen heisst aus). Optional wie
+   *  `remoteConsent`. */
+  remoteSteuerStatus?(): Promise<unknown>;
   /** macOS: die fehlende Systemfreigabe der Fernsteuerung anfordern — der
    *  Sidecar ruft `AXIsProcessTrustedWithOptions` mit Dialog bzw.
    *  `IOHIDRequestAccess`; TCC nennt im Dialog „Pulse". Nur auf Klick, nie

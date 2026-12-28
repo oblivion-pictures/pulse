@@ -32,6 +32,7 @@ from dcc_auth.email import (
 from dcc_auth.models import EmailChangeToken, RefreshToken, User
 from dcc_auth.recovery import generate_token, hash_token, verify_token
 from dcc_auth.routes import (
+    _check_account_rate,
     _check_rate,
     _get_current_user,
     _login_abschliessen,
@@ -74,6 +75,11 @@ async def change_password(
     """
     settings = get_settings()
     await _check_rate(request, "password_change", settings.rate_limit_password_reset)
+    # Dazu die Je-Konto-Bremse (Sicherheits-Scan 2026-12-28): die per-IP-Bremse
+    # allein hielt ein verteiltes Raten nicht auf — jede Versuchsreihe ritt
+    # auf einer frischen IP, und der Bucket des Kontos lief nie voll. Dasselbe
+    # wie ``passwort_schranke.py`` und ``totp_disable``.
+    await _check_account_rate(request, "password_change", str(current.id))
 
     if not await asyncio.to_thread(
         verify_password, payload.current_password, current.password_hash
@@ -183,6 +189,10 @@ async def request_email_change(
             detail="email not configured — ask the operator to set up SMTP",
         )
 
+    # Je-Konto-Bremse VOR dem Passwort-Nachweis (Sicherheits-Scan 2026-12-28):
+    # ein gestohlenes Cookie soll das Passwort nicht raten können, auch nicht
+    # über wechselnde IP (Begründung wie bei ``/me/password``).
+    await _check_account_rate(request, "email_change", str(current.id))
     if not await asyncio.to_thread(
         verify_password, payload.current_password, current.password_hash
     ):

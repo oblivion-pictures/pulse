@@ -30,7 +30,14 @@ import type { GatewayConnection } from '$lib/ws/connection';
 import type { RemoteSignalKind } from '$lib/ws/handlers/types';
 import { setRemoteSessionConnection } from '$lib/ws/dispatch-rules';
 import { m } from '$lib/paraglide/messages.js';
-import { eingabeFreigeben, eingabeMoeglich } from './sidecarInput';
+import {
+  eingabeFreigeben,
+  eingabeMoeglich,
+  nativeZustimmungVerfuegbar,
+  zustimmungHolen,
+} from './sidecarInput';
+import { gegenstelleGeladen } from './gegenstelle';
+import { ABGELEHNT_NOTAUS, abwehrGrund } from './zustimmungRegel';
 import { runningStreamSlots, stream } from '$lib/stream/state.svelte';
 import { remoteAblage } from './ablage';
 import { remoteP2P } from './p2p';
@@ -83,6 +90,10 @@ class RemoteSessionStore {
   error = $state<string | null>(null);
   /** Hat das Gerät selbst angenommen (ohne Dialog, seit 2026-10-16 bei jedem Gerät)? Folgen: `geraeteanbindung.ts`. */
   selbsttaetig = $state(false);
+  /** Fragt gerade der HAUPTPROZESS eine Person (native Abfrage, seit
+   *  2026-12-28)? Dann bleibt der Renderer-Dialog zu — zwei Fragen übereinander
+   *  wären die doppelte Rückfrage (`RemoteConsentDialog.svelte`). */
+  nativeFrage = $state(false);
   /**
    * **P2P-Wunsch dieser Sitzung** — das Bild geht direkt zum Steuernden, nicht
    * über MediaMTX. Auf beiden Seiten gesetzt (der Wunsch reist in
@@ -273,9 +284,40 @@ class RemoteSessionStore {
   }
 
   // ── Host-Seite ────────────────────────────────────────────────────────────
-  accept(): void {
+  /**
+   * Zustimmen. **Seit dem Sicherheits-Scan 2026-12-28 liegt die Zustimmung beim
+   * Hauptprozess** (`desktop/electron/remoteZustimmung.ts`): bei der nativen
+   * Abfrage an die Person bzw. dem Dauerschalter am Gerät. Erst nach seinem Ja
+   * geht die Zusage an den Gateway — und nur dann spielt er Frames dieser
+   * Sitzung ein. Deshalb `async`: die Abfrage steht, solange die Person sie
+   * nicht beantwortet.
+   *
+   * Ohne die Brücke dazu (Browser, ältere Shell) entscheidet weiter der
+   * Renderer-Dialog allein.
+   */
+  async accept(): Promise<void> {
     if (this.phase !== 'incoming' || !this.sessionId) return;
     const id = this.sessionId;
+    if (nativeZustimmungVerfuegbar()) {
+      // Ein Gerät entscheidet ohne Abfrage — da wird kein Name gebraucht. Für
+      // die Abfrage an die Person wird kurz gewartet, bis die Nutzerdaten da
+      // sind: nachrendern kann die native Abfrage nicht mehr.
+      const g = this.selbsttaetig ? null : await gegenstelleGeladen(this.peerUserId);
+      if (this.phase !== 'incoming' || this.sessionId !== id) return;
+      const antwort = await zustimmungHolen(id, g?.bekannt ? g.anzeige : '', this.selbsttaetig);
+      // Die Abfrage kann lange offen stehen. Inzwischen kann die Anfrage
+      // verfallen, abgeräumt oder von einem anderen Fenster beantwortet sein —
+      // ein spätes Ja gilt dann nichts, und der Hauptprozess vergisst es
+      // (`beenden` räumt die Zustimmung mit auf).
+      if (this.phase !== 'incoming' || this.sessionId !== id) {
+        if (antwort.ok) void eingabeFreigeben();
+        return;
+      }
+      if (!antwort.ok) {
+        this.deny(abwehrGrund(antwort.error));
+        return;
+      }
+    }
     // ERST senden, DANN den Zustand ändern — dieselbe Regel wie beim Steuernden
     // in `request()`. Ging die Zustimmung nicht hinaus (Reconnect-Blip), bliebe
     // die Phase auf 'incoming' stehen; daran hängt der Consent-Dialog mit nach
@@ -408,9 +450,16 @@ class RemoteSessionStore {
     // räumt über `#reset` auf, das sie braucht.
     if (entscheid === 'annehmen') {
       this.selbsttaetig = true;
-      this.accept();
+      void this.accept();
     } else if (entscheid === 'ablehnen') {
-      this.deny('Anfrage abgelehnt: Steuern an diesem Rechner aus');
+      this.deny(ABGELEHNT_NOTAUS);
+    } else if (nativeZustimmungVerfuegbar()) {
+      // Eine Person am Rechner — aber die Frage stellt der Hauptprozess
+      // (native Abfrage, s. `accept()`): die Zustimmung darf nicht in der
+      // Hand des Renderers liegen, der sie nur vorgeben könnte. Der
+      // Renderer-Dialog bleibt zu und steht nur noch ohne die Brücke.
+      this.nativeFrage = true;
+      void this.accept();
     }
   }
 
@@ -599,6 +648,7 @@ class RemoteSessionStore {
     this.targetSlot = 0;
     this.#letzterSlot = 0;
     this.selbsttaetig = false;
+    this.nativeFrage = false;
     this.p2p = false;
     this.#setConn(null);
     // `error` bleibt bewusst stehen: er wird oft im selben Zug gesetzt, in dem

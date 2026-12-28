@@ -12,7 +12,16 @@ from time import monotonic, time
 
 import jwt
 import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    status,
+)
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import func, or_, select, text, update
@@ -445,43 +454,18 @@ async def register(
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
-        # Disambiguate: was the conflict the username, the email, or both?
-        # We re-query so the 409 body can carry concrete suggestions when
-        # the username is taken (the common case for popular handles).
-        # Single round-trip: check both username and email in one query.
-        conflict_row = (
-            await session.execute(
-                select(
-                    # LOWER-Vergleich: Migration 0053 (uq_users_username_lower)
-                    # erzwingt Fall-Varianten auf DB-Ebene — die Re-Abfrage
-                    # muss denselben Vergleich fahren, sonst lief ein
-                    # Fallkollisions-Race in das generische „conflict“ statt
-                    # in die hilfreiche username_taken-Antwort mit Vorschlägen.
-                    (func.lower(User.username) == payload.username.lower()).label("u_taken"),
-                    (User.email == payload.email.lower()).label("e_taken"),
-                ).where(
-                    or_(
-                        func.lower(User.username) == payload.username.lower(),
-                        User.email == payload.email.lower(),
-                    )
-                )
-            )
-        ).first()
-        u_taken = conflict_row is not None and conflict_row.u_taken
-        e_taken = conflict_row is not None and conflict_row.e_taken
-        if u_taken:
-            suggestions = await _suggest_usernames(session, payload.username)
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail={"error": "username_taken", "suggestions": suggestions},
-            ) from exc
-        if e_taken:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, detail={"error": "email_taken"}
-            ) from exc
-        # Shouldn't happen — another unique constraint we don't know about.
+        # Security-Scan 24.10. (E-Mail-Enumeration): Die frühere Disambiguierung
+        # („username_taken“ vs. „email_taken“) verriet über die Registrierung,
+        # ob eine E-Mail-Adresse registriert ist — Login und /password/forgot
+        # sind equalisiert, nur dieser Pfad differenzierte noch. Konflikte
+        # antworten deshalb feldunabhängig identisch wie der Username-Fall
+        # (Vorab-Check oben): gleicher Fehlercode, gleiche Keys, Suggestions
+        # rein aus dem gewählten Username abgeleitet. Die Re-Abfrage entfällt
+        # damit komplett — auch zeitlich unterscheiden sich die Fälle nicht.
+        suggestions = await _suggest_usernames(session, payload.username)
         raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="conflict"
+            status.HTTP_409_CONFLICT,
+            detail={"error": "username_taken", "suggestions": suggestions},
         ) from exc
 
     # Invite-only: consume the code atomically now that the user exists. The
@@ -747,6 +731,11 @@ async def refresh(
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, detail="missing refresh credential"
         )
+    # Drossel (Sicherheits-Scan 2026-12-28, Niedrig): der Aufruf ist anonym und
+    # kostet je Anfrage eine JWT-Prüfung, bei gültigem Token dazu Lookups mit
+    # Zeilen-Sperren — ohne Bremse eine Lastquelle gegen Dienst und Datenbank.
+    # Weite und Begründung: ``rate_limit_refresh``.
+    await _check_rate(request, "refresh", get_settings().rate_limit_refresh)
     try:
         decoded = signer.decode(credential, expected_type="refresh")
     except jwt.PyJWTError as exc:
@@ -1071,25 +1060,54 @@ async def batch_users(
 # ---- internal helpers ---------------------------------------------------
 
 
-def _client_ip(request: Request) -> str:
-    """Best-effort client IP.
+def _client_aus_hops(peer: str, xff: str | None) -> str:
+    """Client-IP aus Socket-Adresse und ``X-Forwarded-For`` — gemeinsam für
+    HTTP (``_client_ip``) und WebSocket (``_client_ip_ws``).
 
-    Behind a reverse proxy (Caddy in our deployment) ``request.client.host`` is
-    the proxy's address, so we prefer the first hop in ``X-Forwarded-For``.
-    But the header is client-controlled — if the request comes from an
-    *untrusted* peer we ignore XFF entirely; otherwise anyone could spoof their
-    bucket by sending ``X-Forwarded-For: 1.2.3.4``.
+    Kommt die Anfrage nicht von einem vertrauenswürdigen Proxy, gilt die
+    Socket-Adresse — sonst könnte jeder seinen Bucket per Kopfzeile wählen.
+
+    Sonst wird **von rechts** der erste Eintrag genommen, der selbst kein
+    vertrauenswürdiger Proxy ist (Sicherheits-Scan 2026-12-28): Jeder Proxy
+    hängt die Adresse SEINES Gegenübers rechts an, also steht rechts, was
+    vertrauenswürdig bezeugt ist — links, was der Client selbst mitbringt.
+    Der bisherige erste Eintrag war damit klientenwählbar, wo zwei Proxies
+    voreinander hängen (eigener nginx mit ``$proxy_add_x_forwarded_for`` vor
+    Caddy, CDN davor). Ein Eintrag, der keine Adresse ist, beendet die Kette
+    auf die sichere Seite: Socket-Adresse (ein Eimer für alle) statt einem
+    Wert, den jemand erfinden konnte.
+    """
+    if not _peer_is_trusted(peer) or not xff:
+        return peer
+    hops = [h.strip() for h in xff.split(",") if h.strip()]
+    if not hops:
+        return peer
+    for hop in reversed(hops):
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            return peer
+        if not _peer_is_trusted(hop):
+            return hop
+    # Nur vertrauenswürdige Zwischenstationen: die linkeste ist der Ursprung,
+    # so weit er sich bezeugen lässt.
+    return hops[0]
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort client IP (see ``_client_aus_hops``).
 
     The trust list comes from ``Settings.trusted_proxies`` (CSV of IPs / CIDRs).
     """
-    peer = get_remote_address(request)
-    if _peer_is_trusted(peer):
-        xff = request.headers.get("x-forwarded-for")
-        if xff:
-            first = xff.split(",")[0].strip()
-            if first:
-                return first
-    return peer
+    return _client_aus_hops(
+        get_remote_address(request), request.headers.get("x-forwarded-for")
+    )
+
+
+def _client_ip_ws(ws: WebSocket) -> str:
+    """Wie ``_client_ip``, für den Klingeldraht ohne ``Request``-Objekt."""
+    peer = ws.client.host if ws.client else "unknown"
+    return _client_aus_hops(peer, ws.headers.get("x-forwarded-for"))
 
 
 _trusted_networks_cache: tuple[str, list] | None = None
@@ -1177,6 +1195,20 @@ def _consume_token(
     timestamps.append(now)
 
 
+def _check_buckets(
+    app, client: str, key: str, rule: str, now: float, account: str | None
+) -> None:
+    """The per-IP bucket under ``key`` and, if ``account`` is given, the
+    per-account bucket under ``key:account`` — the shared core of
+    ``_check_rate`` and ``_check_ws_rate``."""
+    n, seconds = _parse_rule(rule)
+    _consume_token(app, key, client, n, seconds, now, rule)
+    if account:
+        a_rule = get_settings().rate_limit_per_account
+        a_n, a_seconds = _parse_rule(a_rule)
+        _consume_token(app, f"{key}:account", account, a_n, a_seconds, now, a_rule)
+
+
 async def _check_rate(
     request: Request, key: str, rule: str, account: str | None = None
 ) -> None:
@@ -1203,15 +1235,16 @@ async def _check_rate(
     fills). Uses the generic ``rate_limit_per_account``. Pass the normalised
     account identifier (lower-cased needle / str(user_id)).
     """
-    n, seconds = _parse_rule(rule)
-    now = monotonic()
-    _consume_token(request.app, key, _client_ip(request), n, seconds, now, rule)
-    if account:
-        a_rule = get_settings().rate_limit_per_account
-        a_n, a_seconds = _parse_rule(a_rule)
-        _consume_token(
-            request.app, f"{key}:account", account, a_n, a_seconds, now, a_rule
-        )
+    _check_buckets(request.app, _client_ip(request), key, rule, monotonic(), account)
+
+
+async def _check_ws_rate(
+    ws: WebSocket, key: str, rule: str, account: str | None = None
+) -> None:
+    """``_check_rate`` für den Klingeldraht: dieselben Buckets, nur die
+    Client-IP kommt aus ``_client_ip_ws`` statt ``_client_ip``. Wirft dieselbe
+    429-Ausnahme; der Aufrufer schließt den Socket."""
+    _check_buckets(ws.app, _client_ip_ws(ws), key, rule, monotonic(), account)
 
 
 async def _check_account_rate(request: Request, key: str, account: str) -> None:

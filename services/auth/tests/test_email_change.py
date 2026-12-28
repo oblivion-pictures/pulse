@@ -106,6 +106,27 @@ async def test_email_change_wrong_password_rejected(client):
 
 
 @pytest.mark.asyncio
+async def test_email_change_passwort_je_konto_gebremst(client, monkeypatch, _isolate_settings):
+    """Je-Konto-Bremse VOR dem Passwort-Nachweis (Sicherheits-Scan 2026-12-28):
+    nach zehn Fehlversuchen 429 — auch mit dem richtigen Passwort. Ein
+    gestohlenes Cookie rät das Passwort sonst über wechselnde IP. Die per-IP-
+    Regel ist hier weit geöffnet (im Modul, das sie liest), damit nur die
+    Konto-Bremse zuschlägt."""
+    _isolate_settings.rate_limit_email_verify_send = "1000/minute"
+    monkeypatch.setattr(ras, "get_settings", lambda: _isolate_settings)
+    bearer = _bearer(await _register_and_login(client))
+    body = {"new_email": _NEW, "current_password": "not the password"}
+
+    for _ in range(10):
+        r = await client.post("/me/email/change", json=body, headers=bearer)
+        assert r.status_code == 400, r.text
+
+    body["current_password"] = _REG["password"]
+    r = await client.post("/me/email/change", json=body, headers=bearer)
+    assert r.status_code == 429, r.text
+
+
+@pytest.mark.asyncio
 async def test_email_change_unchanged_rejected(client):
     login_r = await _register_and_login(client)
     r = await client.post(

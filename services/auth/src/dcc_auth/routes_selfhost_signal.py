@@ -5,7 +5,7 @@
   beim Heartbeat); danach empfängt die App Offers und schickt Answers.
 * ``POST /me/instances/{id}/direct-offer`` — Client legt einen WebRTC-Offer
   hinein und bekommt die Answer zurück (Long-Poll, Timeout → 504). Session-
-  und membership-gated wie der Telefonbuch-Lookup (404 gegen Existence-Leak).
+  und nachweis-gated wie der Telefonbuch-Lookup (404 gegen Existence-Leak).
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from dcc_auth.config import get_settings
 from dcc_auth.db import SessionDep
 from dcc_auth.direct_signal import InstanceOffline, OfferTimeout, hub
 from dcc_auth.models_instances import RegisteredInstance, UserInstanceMembership
-from dcc_auth.routes import _check_rate
+from dcc_auth.routes import _check_rate, _check_ws_rate
 from dcc_auth.routes_admin_instances import _require_cloud
 from dcc_auth.routes_instance_applications import _require_user
-from dcc_auth.routes_selfhost_directory import _authed_instance
+from dcc_auth.routes_selfhost_directory import _authed_instance, direktpfad_frei
 
 router = APIRouter(tags=["self-host"], dependencies=[Depends(_require_cloud)])
 
@@ -50,7 +50,11 @@ async def directory_ws(ws: WebSocket, db: SessionDep) -> None:
     await ws.accept()
     try:
         first = await asyncio.wait_for(ws.receive_json(), _AUTH_TIMEOUT_S)
-    except (TimeoutError, WebSocketDisconnect):
+    except (TimeoutError, WebSocketDisconnect, ValueError):
+        # ValueError: kein JSON — derselbe Ausgang wie kein Frame.
+        await ws.close(code=4001)
+        return
+    if not isinstance(first, dict):
         await ws.close(code=4001)
         return
     instance_id = first.get("instance_id")
@@ -58,6 +62,21 @@ async def directory_ws(ws: WebSocket, db: SessionDep) -> None:
     client_id = first.get("client_id")
     if not isinstance(instance_id, str) or not isinstance(token, str):
         await ws.close(code=4001)
+        return
+    # Bremse VOR der Auth (Sicherheits-Scan 2026-12-28; Begründung und Weite an
+    # ``rate_limit_directory_ws_auth``): je IP und, über ``account``, je
+    # genannter Instanz — die Kennung ist bis 64 Zeichen willkürlich, längere
+    # zählen nicht als Instanz. Über der Bremse endet der Draht mit 4002.
+    settings = get_settings()
+    try:
+        await _check_ws_rate(
+            ws,
+            "directory_ws_auth",
+            settings.rate_limit_directory_ws_auth,
+            account=instance_id if 0 < len(instance_id) <= 64 else None,
+        )
+    except HTTPException:
+        await ws.close(code=4002)
         return
     try:
         # Heim-Server ohne Relay (2026-09-27): der Adapter weist sich wie beim
@@ -91,8 +110,8 @@ async def direct_offer(
     instance_id: str, body: DirectOfferIn, request: Request, db: SessionDep
 ) -> DirectOfferOut:
     """WebRTC-Offer an die Server-App durchreichen, Answer zurückgeben
-    (Owner UND gemerkte Mitglieder — wie der Telefonbuch-Lookup seit dem
-    Heim-Server-V1-Entscheid 2026-09-27, kein Relay-Rückfall mehr)."""
+    (Owner UND vom Server bestätigte Mitglieder — wie der Telefonbuch-Lookup
+    seit dem Sicherheits-Scan 2026-10-24 an die Bestätigung gebunden)."""
     settings = get_settings()
     await _check_rate(request, "directory_offer", settings.rate_limit_directory_offer)
     user = await _require_user(request, db)
@@ -100,17 +119,13 @@ async def direct_offer(
     iid = kennung_aus_text(instance_id)
     if iid is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="not found")
-    # Direktpfad ist Owner-Sache: der Mitglied-Eintrag ist eine Merkhilfe ohne
-    # Nachweis („beitreten" braucht keinen Beleg), und die Route gibt die
-    # Heim-IP des Betreibers her bzw. spannt einen Draht auf seine interne
-    # HTTP-Fläche — docs/2026-09-07-direktweg-berechtigung.md, Weg 1.
-    # Heim-Server V1 (2026-09-27): ohne Relay ist der Direktweg der EINZIGE
-    # Weg für Mitglieder — geöffnet für Owner und gemerkte Mitgliedschaft
-    # (Weg 1 aus docs/2026-09-07-direktweg-berechtigung.md, Produktentscheid).
-    # Die echte Schranke bleibt das Sitzungs-Ticket + Beitritts-Gate (Invite-
-    # Codes) auf dem Server dahinter; Suspend-versiegelt bleibt beides.
+    # Die Membership-Zeile allein ist eine Merkhilfe ohne Nachweis („beitreten"
+    # braucht keinen Beleg), und die Route spannt einen Draht auf die interne
+    # Fläche des Hosters. Freigabe verlangt die Bestätigung des SERVERS
+    # (``bestaetigt_am``, frisch), Owner ausgenommen — geteilte Entscheidung
+    # mit dem Telefonbuch-Lookup (Scan 2026-10-24, Heim-IP-Lücke).
     membership = await db.get(UserInstanceMembership, (user.id, iid))
-    if membership is None or membership.role not in ("owner", "member"):
+    if not direktpfad_frei(membership, settings.directory_membership_gueltigkeit_tage):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="not found")
     # Suspendierte Instanz: Kill-Switch darf nicht nur den Container stoppen,
     # sondern muss auch die letzte bekannte Heimadresse versiegen.

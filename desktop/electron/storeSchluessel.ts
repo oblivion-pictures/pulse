@@ -34,7 +34,24 @@ export function istGeheimerSchluessel(key: string): boolean {
  *
  * Der ganze Namensraum `pulse.host.*` gehört dem Main-Prozess (Zugangsdaten,
  * Login, aktive Welt, Backup-Zeitpunkt); der Renderer liest keinen davon —
- * er bekommt den bereinigten Zustand über die `host:*`-Kanäle. */
+ * er bekommt den bereinigten Zustand über die `host:*`-Kanäle.
+ *
+ * `pulse.remote.*` ebenso (Sicherheits-Scan 2026-12-28): dort liegt der
+ * Dauerschalter „Steuern erlauben“ der Fernsteuerung (`remoteZustimmung.ts`).
+ * Steht er auf „aus“, kann der Renderer ihn nicht selbst einschalten — das
+ * geht nur über die native Frage; gelesen wird der Stand über
+ * `sidecar:remoteSteuerStatus`.
+ *
+ * `custom_servers` (LEGACY-Stream-Keys, s. oben) ist verschlüsselt, blieb
+ * aber über `store:get` lesbar, solange hier nur das Präfix stand
+ * (Sicherheits-Scan 2026-12-28). Kein Leser im Web und keiner im
+ * Hauptprozess mehr; schreiben darf der Renderer ihn weiter, um ihn beim
+ * Kontowechsel zu leeren (`clearLegacyStreamCredentials`). */
+
 export function istRendererGesperrt(key: string): boolean {
-  return key.startsWith('pulse.host.');
+  return (
+    key.startsWith('pulse.host.') ||
+    key.startsWith('pulse.remote.') ||
+    key === 'custom_servers'
+  );
 }
