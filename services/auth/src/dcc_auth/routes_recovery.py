@@ -25,7 +25,7 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 
 from dcc_auth import ketten_ende
 from dcc_auth.browser_sessions import revoke_all_for_user
@@ -112,9 +112,15 @@ async def password_forgot(
     )
 
     needle = payload.email_or_username.strip()
+    # Nutzernamen sind auf DB-Ebene fallunabhängig eindeutig (uq_users_username_lower,
+    # Migration 0053) — die Suche hier war es nicht: „Anna“ fand das Konto,
+    # „anna“ nicht, und die Person bekam nie ihre Mail (Sicherheits-Scan
+    # 2026-12-28, Niedrig).
     user = (
         await session.execute(
-            select(User).where(or_(User.email == needle.lower(), User.username == needle))
+            select(User).where(
+                or_(User.email == needle.lower(), func.lower(User.username) == needle.lower())
+            )
         )
     ).scalar_one_or_none()
 

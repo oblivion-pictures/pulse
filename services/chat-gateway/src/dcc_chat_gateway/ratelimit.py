@@ -41,6 +41,12 @@ _RULES: dict[str, tuple[int, float]] = {
     # nicht gegen den Menschen: jeder Aufruf schreibt eine Zeile, und die
     # Liste im Dialog wuerde bei tausenden unbrauchbar.
     "attach": (20, 60.0),           # 20 upload-URL requests / minute
+    # Namens-Auflösung (GET /users): ein DB-Lookup je Aufruf, ohne Bremse
+    # dauerhaft hämmerbar und ein Weg, die Konten der Instanz je Kennung
+    # durchzugehen (Sicherheits-Scan 2026-12-28). Weit bemessen: der Client
+    # bündelt unbekannte Kennungen (50 ms), auch ein voller Kanal kommt auf
+    # wenige Dutzend Abrufe je Minute.
+    "users_aufloesen": (300, 60.0),
     # Verbrauchsfreie Bündel-Leserate (Bughunt 2026-09-23, zweiter Lauf):
     # liefert Schlüssel-Material an Freunde — ohne Bremse dauerhaft hämmerbar
     # (bis 4 DB-Lookups je Aufruf). Das Claim-Budget deckt nur OTK-Verbrauch.

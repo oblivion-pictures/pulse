@@ -110,6 +110,23 @@ async def test_password_forgot_creates_token_and_invalidates_old(client, session
 
 
 @pytest.mark.asyncio
+async def test_password_forgot_findet_nutzernamen_unabhaengig_von_grossschreibung(
+    client, session_factory
+):
+    """Sicherheits-Scan 2026-12-28: „alice“ fand das Konto, „Alice“ nicht —
+    die Person bekam nie ihre Mail. Nutzernamen sind fallunabhängig eindeutig
+    (Migration 0053); die Suche ist es jetzt auch."""
+    await _register(client)
+
+    r = await client.post("/password/forgot", json={"email_or_username": "ALICE"})
+
+    assert r.status_code == 204
+    async with session_factory() as s:
+        rows = (await s.execute(select(PasswordResetToken))).scalars().all()
+        assert len(rows) == 1
+
+
+@pytest.mark.asyncio
 async def test_password_reset_changes_password_and_revokes_refreshes(
     client, session_factory, monkeypatch
 ):

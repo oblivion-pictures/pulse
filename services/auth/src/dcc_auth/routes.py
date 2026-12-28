@@ -756,6 +756,11 @@ async def refresh(
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, detail="missing refresh credential"
         )
+    # Drossel (Sicherheits-Scan 2026-12-28, Niedrig): der Aufruf ist anonym und
+    # liest je Anfrage eine Zeile — ohne Bremse eine Lastquelle gegen die
+    # Datenbank. Weit bemessen: ein Klient erneuert stündlich, ein Büro hinter
+    # NAT teilt sich eine Adresse.
+    await _check_rate(request, "refresh", get_settings().rate_limit_refresh)
     try:
         decoded = signer.decode(credential, expected_type="refresh")
     except jwt.PyJWTError as exc:
