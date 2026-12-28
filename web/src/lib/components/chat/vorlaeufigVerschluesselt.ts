@@ -17,6 +17,7 @@ import type { Message } from '$lib/api/types';
 import type { AnhangAngabe } from '$lib/krypto/nachrichtNutzlast';
 import { anhangAngabeZuAttachment } from '$lib/krypto/anhangAnzeige';
 import { messages } from '$lib/stores/messages.svelte';
+import { zufaelligeHex } from '$lib/utils/uuid';
 import { parseMentionMarkers } from '$lib/components/mentionMarkierungen';
 
 export interface Vorlaeufig {
@@ -33,7 +34,7 @@ export function vorlaeufigZeigen(
   replyToId: string | null,
   anhaenge: AnhangAngabe[]
 ): Vorlaeufig {
-  const nonce = `n-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+  const nonce = `n-${Date.now()}-${zufaelligeHex(4)}`;
   const tmpId = `tmp-${nonce}`;
   messages.addOptimistic({
     id: tmpId,

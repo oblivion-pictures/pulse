@@ -16,3 +16,16 @@ export function neueUuid(): string {
     ).toString(16),
   );
 }
+
+/**
+ * `stellen` Hex-Ziffern aus `crypto.getRandomValues` — für den Zufallsteil
+ * von Kennungen, die niemand hochrechnen soll (Sicherheits-Scan 2026-12-28),
+ * etwa die Nonce der optimistischen Nachrichtenkopie. Je Byte zwei Ziffern;
+ * bei ungerader Stellenzahl fällt die letzte weg. Gibt es wie
+ * `getRandomValues` auch außerhalb von Secure Contexts.
+ */
+export function zufaelligeHex(stellen: number): string {
+  const bytes = new Uint8Array(Math.ceil(stellen / 2));
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, stellen);
+}

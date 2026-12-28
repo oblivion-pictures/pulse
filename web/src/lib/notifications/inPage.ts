@@ -14,6 +14,7 @@
  */
 
 import { vonAussenOeffnen } from '$lib/navigation/navigationsHerkunft';
+import { meldungsIcon } from '$lib/notifications/meldungsIcon';
 import { isElectron } from '$lib/platform/runtime';
 import { settings } from '$lib/stores/settings.svelte';
 import { presence } from '$lib/stores/presence.svelte';
@@ -157,7 +158,7 @@ export function fireInPageNotification(input: InPageNotifyInput): void {
   try {
     const n = new Notification(title, {
       body: input.body,
-      icon: input.iconUrl ?? '/pulse-mark.svg',
+      icon: meldungsIcon(input.iconUrl, window.location.origin),
       tag: input.messageId,
       data: { channel_id: input.channelId, guild_id: input.guildId }
     });
