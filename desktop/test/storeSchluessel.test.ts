@@ -35,3 +35,9 @@ test('der Renderer bekommt keinen pulse.remote.*-Schlüssel — Dauerschalter de
   // Kein loses Präfix: ein ähnlich benannter Schlüssel ist nicht gemeint.
   assert.equal(istRendererGesperrt('pulse.remoteX'), false);
 });
+
+test('der Renderer bekommt die Legacy-Stream-Keys nicht', () => {
+  // Sicherheits-Scan 2026-12-28: verschlüsselt, aber über store:get lesbar.
+  assert.equal(istRendererGesperrt('custom_servers'), true);
+  assert.equal(istRendererGesperrt('custom_servers_alt'), false);
+});

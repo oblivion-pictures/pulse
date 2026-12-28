@@ -94,7 +94,18 @@ export async function lastAutoBackupAt(
  *  Postgres-Datadir als Echtheitszeichen verlangen, erst dann den Bestand
  *  ersetzen. Preis: während des Imports liegt der Bestand doppelt im Volume.
  *  Scheitert ein Schritt vor dem Ersetzen, bleibt der alte Stand unberührt
- *  (`set -e` + `trap` räumen den Nachbarordner weg). */
+ *  (`set -e` + `trap` räumen den Nachbarordner weg).
+ *
+ *  Scan 2026-12-28: `postgresql.conf`, `postgresql.auto.conf` und
+ *  `pg_hba.conf` kamen ungeprüft mit aus dem Archiv, und der Postgres des
+ *  Images liest sie aus dem Datadir (`postgres/run` nennt keine eigene Datei)
+ *  — eine `archive_command` darin wäre beim nächsten Start Code-Ausführung im
+ *  Container. Der Import schreibt `postgresql.conf` und `pg_hba.conf` neu, so
+ *  wie es der native Pfad immer tat (`datenTransfer.ts`), und verwirft die
+ *  `auto.conf` (ALTER SYSTEM); die Laufzeitwerte (Port, Adresse, Puffer) setzt
+ *  `postgres/run` ohnehin auf der Kommandozeile. Die Dienste verbinden sich
+ *  per TCP mit Passwort (`07-render-env.sh`), eine `local`-Zeile braucht es
+ *  nicht. */
 export const IMPORT_SKRIPT = [
   'set -e',
   'Z=/data/.pulse-import',
@@ -103,6 +114,16 @@ export const IMPORT_SKRIPT = [
   'mkdir "$Z"',
   'tar -xf - -C "$Z"',
   'test -f "$Z/pg/PG_VERSION" || { echo "kein Pulse-Backup (pg/PG_VERSION fehlt)" >&2; exit 3; }',
+  'rm -f "$Z/pg/postgresql.auto.conf"',
+  'cat > "$Z/pg/postgresql.conf" <<\'EOF\'',
+  "listen_addresses = '127.0.0.1'",
+  "datestyle = 'iso, mdy'",
+  "default_text_search_config = 'pg_catalog.english'",
+  'EOF',
+  'cat > "$Z/pg/pg_hba.conf" <<\'EOF\'',
+  'host    all   all   127.0.0.1/32   scram-sha-256',
+  'host    all   all   ::1/128        scram-sha-256',
+  'EOF',
   'find /data -mindepth 1 -maxdepth 1 ! -name .pulse-import -exec rm -rf {} +',
   'find "$Z" -mindepth 1 -maxdepth 1 -exec mv {} /data/ \\;',
 ].join('\n');

@@ -10,10 +10,29 @@
  */
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { NativeSecrets } from './types.ts';
+
+/** Wie das Image (03-init-secrets.sh): Ordner 0700, Geheimnisse 0600 — hier
+ *  liegen JWT-Privatkey, LiveKit- und S3-Secrets. Wird auch am Bestand gesetzt,
+ *  der vor dem 2026-12-28 mit dem Standardmodus entstand (Sicherheits-Scan).
+ *  Öffentliche Schlüssel sind kein Geheimnis: 0644.
+ *  Windows kennt keine Dateimodi; dort wirkt es nicht, schadet aber nicht. */
+const ORDNER_MODUS = 0o700;
+const GEHEIMNIS_MODUS = 0o600;
+const OEFFENTLICHER_SCHLUESSEL_MODUS = 0o644;
+
+function setzeModus(pfad: string, modus: number): void {
+  try {
+    chmodSync(pfad, modus);
+  } catch {
+    /* best-effort: frisch Geschriebenes trägt den Modus schon (einzig der
+     * öffentliche Schlüssel bliebe unter umask 077 ohne chmod bei 0600), und
+     * an altem Bestand darf der Start nicht scheitern */
+  }
+}
 
 /** 32 Bytes → 64 Hex-Zeichen (entspricht Python secrets.token_hex(32)). */
 function genHex(): string {
@@ -26,7 +45,10 @@ function genUrlSafe(): string {
 }
 
 function writeIfMissing(filePath: string, value: string): void {
-  if (!existsSync(filePath)) writeFileSync(filePath, value, { encoding: 'utf8' });
+  if (!existsSync(filePath)) {
+    writeFileSync(filePath, value, { encoding: 'utf8', mode: GEHEIMNIS_MODUS });
+  }
+  setzeModus(filePath, GEHEIMNIS_MODUS);
 }
 
 function readOrCreate(filePath: string, generate: () => string): string {
@@ -41,7 +63,10 @@ function ensureKeypair(
   alg: 'rsa' | 'ed25519',
 ): void {
   const privPath = join(secretsDir, privName);
-  if (existsSync(privPath)) return;
+  if (existsSync(privPath)) {
+    setzeModus(privPath, GEHEIMNIS_MODUS);
+    return;
+  }
   // generateKeyPairSync-Overloads verlangen getrennte Aufrufe je Algorithmus.
   const pair = alg === 'rsa'
     ? generateKeyPairSync('rsa', {
@@ -53,12 +78,17 @@ function ensureKeypair(
         privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
         publicKeyEncoding: { type: 'spki', format: 'pem' },
       });
-  writeFileSync(privPath, pair.privateKey, { encoding: 'utf8' });
-  writeFileSync(join(secretsDir, pubName), pair.publicKey, { encoding: 'utf8' });
+  writeFileSync(privPath, pair.privateKey, { encoding: 'utf8', mode: GEHEIMNIS_MODUS });
+  const pubPath = join(secretsDir, pubName);
+  writeFileSync(pubPath, pair.publicKey, { encoding: 'utf8' });
+  // `mode` beim Schreiben unterliegt der umask — unter 077 wäre der öffentliche
+  // Schlüssel sonst 0600 statt 0644.
+  setzeModus(pubPath, OEFFENTLICHER_SCHLUESSEL_MODUS);
 }
 
 export function ensureNativeSecrets(secretsDir: string): NativeSecrets {
-  mkdirSync(secretsDir, { recursive: true });
+  mkdirSync(secretsDir, { recursive: true, mode: ORDNER_MODUS });
+  setzeModus(secretsDir, ORDNER_MODUS);
 
   const postgresPassword = readOrCreate(join(secretsDir, 'postgres.password'), genHex);
   const garnetPassword = readOrCreate(join(secretsDir, 'garnet.password'), genHex);

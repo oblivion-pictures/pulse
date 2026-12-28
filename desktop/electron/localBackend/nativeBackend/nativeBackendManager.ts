@@ -34,6 +34,7 @@ import {
 import { ensureNativeSecrets } from './secrets.ts';
 import { NativeLivekitIp, lanIpFuerStart, livekitKenntExtraNodeIps, oeffentlicheIpFuerStart } from './livekitIp.ts';
 import { serverNameNativ } from '../serverName.ts';
+import { istWeltSchluessel } from '../containerWelt.ts';
 import { renderNativeEnv } from './envContract.ts';
 import {
   renderLivekitYaml,
@@ -66,9 +67,11 @@ function userDataPfad(): string | undefined {
   return (electron as { app?: { getPath?: (k: string) => string } }).app?.getPath?.('userData');
 }
 
-/** Welt-Suffix (Multi-Account) — Spiegel von setzeContainerWelt. */
+/** Welt-Suffix (Multi-Account) — Spiegel von setzeContainerWelt, samt derselben
+ *  Prüfung der Kennung (containerWelt.ts). */
 let nativeWelt: string | null = null;
 export function setzeNativeWelt(key: string | null): void {
+  if (!istWeltSchluessel(key)) throw new Error('unerlaubte Welt-Kennung');
   nativeWelt = key;
 }
 function weltSuffix(): string {

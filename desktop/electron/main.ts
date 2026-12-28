@@ -66,7 +66,7 @@ import { handleDeepLink, extractPulseUrl, takePendingInvite, isValidFqdn } from 
 import { istErlaubtesZiel } from './navZiel';
 import { HostLifecycle } from './hostLifecycle';
 import type { HostDeps } from './hostLifecycle';
-import { ContainerBackendManager, resolveImage, HOST_HTTP_PORT, setzeContainerWelt } from './localBackend/containerBackendManager';
+import { ContainerBackendManager, resolveImage, HOST_HTTP_PORT, setzeContainerWelt, istKontoId } from './localBackend/containerBackendManager';
 import { NativeBackendManager, setzeNativeWelt } from './localBackend/nativeBackend/nativeBackendManager';
 import { NATIVE_PORTS } from './localBackend/nativeBackend/types';
 import { wslReady, installWslErgebnis, inFlatpak } from './localBackend/containerRuntime';
@@ -671,6 +671,8 @@ function wireHost(getWin: () => Electron.BrowserWindow | null): void {
   // die alte Welt (Daten bleiben im Volume), die des neuen Kontos kommt dran.
   const legacyCreds = loadCreds(hostStore);
   let weltUser: string | null = (storeGet('pulse.host.weltUser') as string | undefined) ?? null;
+  // Keine Konto-ID in bekannter Form (Sicherheits-Scan 2026-12-28): ohne Suffix bleiben, bis das nächste /me die Welt setzt.
+  if (!istKontoId(weltUser ?? '')) weltUser = null;
   let creds: BootstrapCreds | null = null;
   /** Jede creds-Änderung läuft hierdurch: der Manager braucht den aktuellen
    *  Stand für den Abschieds-Call beim Stopp — auch wenn er den Container
@@ -719,6 +721,8 @@ function wireHost(getWin: () => Electron.BrowserWindow | null): void {
     return lauf;
   }
   async function wendeBenutzerAnJetzt(userId: string): Promise<void> {
+    // Die Konto-ID wird Teil von Container- und Verzeichnisnamen — sonst bleibt die Welt, wie sie ist.
+    if (!istKontoId(userId)) return;
     const legacy = loadCreds(hostStore);
     const gehoertLegacy = String(legacy?.ownerId ?? '') === userId;
     const alteWelt = aktiveContainerWelt;
@@ -1079,13 +1083,16 @@ function wireHost(getWin: () => Electron.BrowserWindow | null): void {
     // vollständigen Zugangsdaten (client_secret, Tunnel-Token).
     console.log('[provision] fertig:', result.ok ? `ok, Instanz ${result.creds.instanceId}` : 'nicht ok');
     if (result.ok) {
+      const ownerId = String(result.creds.ownerId);
+      // Unbekannte Form der Konto-ID: keine Welt anlegen, nichts speichern.
+      if (!istKontoId(ownerId)) return { ok: false, error: 'provision_ohne_konto_id' };
       setCreds(result.creds);
       // Bestands-Welt bleibt am Legacy-Schlüssel (suffix-lose Namen); jedes
       // andere Konto bekommt eigene Creds + eine eigene Welt.
       const legacyOwner = String(loadCreds(hostStore)?.ownerId ?? '');
-      if (legacyOwner === String(result.creds.ownerId)) saveCreds(hostStore, result.creds);
-      saveCredsFuer(hostStore, String(result.creds.ownerId), result.creds);
-      weltUser = String(result.creds.ownerId);
+      if (legacyOwner === ownerId) saveCreds(hostStore, result.creds);
+      saveCredsFuer(hostStore, ownerId, result.creds);
+      weltUser = ownerId;
       storeSet('pulse.host.weltUser', weltUser);
       // Container- UND native Welt plus der Merker, welche Welt der Manager
       // sieht — sonst startete nativ ein „Einrichten" vor dem ersten /me in
