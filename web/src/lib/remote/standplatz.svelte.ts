@@ -68,6 +68,8 @@ import { m } from '$lib/paraglide/messages.js';
 import { loadAll, saveAll } from '$lib/stream/persistence';
 import { umziehenNoetig, serverBereitsUmgezogen } from './umzugRegel';
 import { steuernErlaubt } from './notausRegel';
+import { steuerErlaubnisSetzen, steuerErlaubnisVomHauptprozess } from './sidecarInput';
+import { spiegelAusOriginal } from './zustimmungRegel';
 import { freigaben } from '$lib/devices/freigaben.svelte';
 import { dedupliziertLaden } from '$lib/devices/ladeWaechter';
 import type { GrantEingabe } from '$lib/api/devices';
@@ -298,12 +300,27 @@ class StandplatzFreigabe {
     // Altbestand VOR `#uebernehmen`/`#sichern` merken: der Umzug (`#umziehenEinmal`)
     // liest ihn ausschliesslich hier heraus, nicht mehr über reaktive Felder.
     this.#umzugAltbestand = { nutzer: stand.nutzer, jeder: stand.jeder };
+    // **Das Original des Schalters liegt im Hauptprozess** (Sicherheits-Scan
+    // 2026-12-28): unter `pulse.remote.steuerErlaubt`, für den Renderer
+    // unlesbar, und nur es entscheidet, ob ein Gerät ohne Dialog zustimmt.
+    // Was hier gespeichert ist, ist der Spiegel — und der richtet sich nach dem
+    // Original, nicht umgekehrt. Einen Stand von vor dem 2026-12-28 gibt es im
+    // Original nicht: er ist dann aus und muss am Rechner einmal neu
+    // eingeschaltet werden (native Abfrage). Vor `geladen = true`, damit nichts
+    // im Fenster zwischen gespeichertem und echtem Stand zustimmt.
+    const original = await steuerErlaubnisVomHauptprozess();
+    const spiegel = original !== null ? spiegelAusOriginal(original) : null;
+    const weichtAb =
+      spiegel !== null &&
+      (spiegel.aktiv !== stand.aktiv || spiegel.gueltigBis !== stand.gueltigBis);
+    if (spiegel !== null) stand = { ...stand, ...spiegel };
     this.#uebernehmen(stand);
     this.geladen = true;
     // Zurückschreiben, wenn die Freigabe gerade verfallen ist: sonst behauptet
     // die Datei für immer eine Freigabe, die kein Start je wieder annimmt —
     // und wer sie liest (Support, der Nutzer selbst), liest etwas Falsches.
-    if (verfallen && (stand.jeder || stand.nutzer.length > 0)) await this.#sichern();
+    // Ebenso, wenn der Spiegel vom Original abwich.
+    if ((verfallen && (stand.jeder || stand.nutzer.length > 0)) || weichtAb) await this.#sichern();
     this.#umzugMerker = alle[UMZUG_SCHLUESSEL];
   }
 
@@ -430,6 +447,12 @@ class StandplatzFreigabe {
    * entscheidet der Server über die Freigabeliste (`device_grants`, seit
    * 2026-10-16 als einzige Erlaubnis); hier bleibt nur der Notaus — „ob
    * überhaupt" und, für einen alten befristeten Stand, „wie lange".
+   *
+   * **Seit dem Sicherheits-Scan 2026-12-28 einschalten nur mit dem Hauptprozess:**
+   * er stellt die native Abfrage und führt das Original des Schalters
+   * (`remoteZustimmung.ts`). Ohne sein Ja bleibt alles, wie es ist — die
+   * Oberfläche zeigt den Schalter dann weiter auf „aus“. Ohne die Brücke dazu
+   * (ältere Shell) gilt der Spiegel hier allein.
    */
   async freigeben(opts: {
     geltung: Geltung;
@@ -437,17 +460,17 @@ class StandplatzFreigabe {
      *  kürzeste sinnvolle Zusage, nicht die längste. */
     dauerMs?: number;
   }): Promise<void> {
-    this.#uebernehmen({
-      aktiv: true,
-      geltung: opts.geltung,
-      gueltigBis:
-        opts.geltung === 'befristet' ? Date.now() + (opts.dauerMs ?? STUNDE_MS) : null,
-    });
+    const gueltigBis =
+      opts.geltung === 'befristet' ? Date.now() + (opts.dauerMs ?? STUNDE_MS) : null;
+    const antwort = await steuerErlaubnisSetzen(true, gueltigBis);
+    if (antwort && !antwort.ok) return;
+    this.#uebernehmen({ aktiv: true, geltung: opts.geltung, gueltigBis });
     await this.#sichern();
   }
 
-  /** Freigabe zurücknehmen. */
+  /** Freigabe zurücknehmen. Ausschalten geht immer — die sichere Richtung. */
   async zuruecknehmen(): Promise<void> {
+    await steuerErlaubnisSetzen(false, null);
     this.aktiv = false;
     this.gueltigBis = null;
     await this.#sichern();

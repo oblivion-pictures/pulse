@@ -14,6 +14,8 @@
  * gefaehrlicher als gar keine.
  */
 
+import type { OriginalStand } from './zustimmungRegel';
+
 /** Die Bruecke, oder `undefined` im Browser / in einer Shell ohne sie. */
 function sidecar() {
   return typeof window !== 'undefined' ? window.pulse?.sidecar : undefined;
@@ -40,6 +42,90 @@ export function aufSidecarEreignisse(cb: (ev: unknown) => void): (() => void) | 
  *  der Sidecar zur Injektionszeit. */
 export function eingabeMoeglich(): boolean {
   return typeof sidecar()?.remoteInput === 'function';
+}
+
+/** Antwort des Hauptprozesses auf die Zustimmungs-Kanaele: `{ok:true}` oder
+ *  `{ok:false, error}`; das Setzen des Schalters traegt zusaetzlich
+ *  `aktiv`/`gueltigBis` (`desktop/electron/remoteZustimmung.ts`). Das Lesen
+ *  antwortet ohne Umschlag, nur mit dem Stand
+ *  (`steuerErlaubnisVomHauptprozess`). */
+export interface HauptprozessAntwort {
+  ok: boolean;
+  error?: string;
+  aktiv?: boolean;
+  gueltigBis?: number | null;
+}
+
+/** Kann der Hauptprozess selbst zustimmen — native Abfrage an die Person,
+ *  Dauerschalter am Geraet (seit 2026-12-28)? Fehlt in aelteren Shells: dann
+ *  bleibt es beim Renderer-Dialog, und jene Shell spielt Frames ohne diese
+ *  Zustimmung ein. */
+export function nativeZustimmungVerfuegbar(): boolean {
+  return typeof sidecar()?.remoteConsent === 'function';
+}
+
+/** Die Zustimmung des Hauptprozesses zu EINER Sitzung holen. `ok:false` immer
+ *  mit Grund: `'notaus'` (Geraet ohne Dauerschalter) oder `'abgelehnt'`. Wirft
+ *  nie — auch ein Bruch der Bruecke ist keine Zustimmung. */
+export async function zustimmungHolen(
+  sessionId: string,
+  name: string,
+  automatisch: boolean,
+): Promise<HauptprozessAntwort> {
+  const bruecke = sidecar();
+  if (typeof bruecke?.remoteConsent !== 'function') return { ok: false, error: 'keine bruecke' };
+  try {
+    const res = (await bruecke.remoteConsent(sessionId, name, automatisch)) as
+      | HauptprozessAntwort
+      | undefined;
+    if (res?.ok === true) return { ok: true };
+    return { ok: false, error: typeof res?.error === 'string' ? res.error : 'abgelehnt' };
+  } catch (e) {
+    console.warn('[remote] Zustimmung warf:', e);
+    return { ok: false, error: 'bruch' };
+  }
+}
+
+/** Den Dauerschalter „Steuern erlauben" im HAUPTPROZESS setzen — das Original;
+ *  was der Renderer speichert, ist nur der Spiegel (`standplatz.svelte.ts`).
+ *  `null` ohne Bruecke: dann gilt der Spiegel allein (aeltere Shell). */
+export async function steuerErlaubnisSetzen(
+  aktiv: boolean,
+  gueltigBis: number | null,
+): Promise<HauptprozessAntwort | null> {
+  const bruecke = sidecar();
+  if (typeof bruecke?.remoteSteuerErlaubnis !== 'function') return null;
+  try {
+    const res = (await bruecke.remoteSteuerErlaubnis(aktiv, gueltigBis)) as
+      | HauptprozessAntwort
+      | undefined;
+    return res ?? { ok: false, error: 'keine antwort' };
+  } catch (e) {
+    console.warn('[remote] Schalter warf:', e);
+    return { ok: false, error: 'bruch' };
+  }
+}
+
+/** Den Dauerschalter lesen, wie der Hauptprozess ihn sieht (abgelaufen heisst
+ *  aus). `null` ohne Bruecke. Eine unverstaendliche Antwort ist AUS — der
+ *  Spiegel darf nie grosser sein als das Original. */
+export async function steuerErlaubnisVomHauptprozess(): Promise<OriginalStand | null> {
+  const bruecke = sidecar();
+  if (typeof bruecke?.remoteSteuerStatus !== 'function') return null;
+  try {
+    // Der Lese-Kanal antwortet ohne `ok`-Umschlag, nur mit dem Stand.
+    const o = (await bruecke.remoteSteuerStatus()) as
+      | { aktiv?: unknown; gueltigBis?: unknown }
+      | undefined;
+    if (o?.aktiv !== true) return { aktiv: false, gueltigBis: null };
+    return {
+      aktiv: true,
+      gueltigBis: typeof o.gueltigBis === 'number' && Number.isFinite(o.gueltigBis) ? o.gueltigBis : null,
+    };
+  } catch (e) {
+    console.warn('[remote] Schalter-Stand warf:', e);
+    return { aktiv: false, gueltigBis: null };
+  }
 }
 
 /**
