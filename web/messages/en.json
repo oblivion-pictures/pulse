@@ -2257,7 +2257,7 @@
   "register_error_invite_invalid": "Invite code is invalid or expired.",
   "register_error_invite_required": "This instance is invite-only. Please enter an invite code.",
   "register_error_local_disabled": "This server does not allow local registration — sign in with your howispulse.com account.",
-  "register_error_username_taken": "This username is already taken.",
+  "register_error_username_taken": "The username or email address is already taken.",
   "register_have_account": "Already have an account?",
   "register_heading": "Create account",
   "register_label_display_name": "Display name (optional)",

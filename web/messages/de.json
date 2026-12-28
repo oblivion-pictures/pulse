@@ -2257,7 +2257,7 @@
   "register_error_invite_invalid": "Einladungscode ungültig oder abgelaufen.",
   "register_error_invite_required": "Diese Instanz ist nur per Einladung. Bitte gib einen Einladungscode ein.",
   "register_error_local_disabled": "Dieser Server hat keine eigene Registrierung — melde dich mit deinem howispulse.com-Konto an.",
-  "register_error_username_taken": "Dieser Benutzername ist schon vergeben.",
+  "register_error_username_taken": "Benutzername oder E-Mail-Adresse ist bereits vergeben.",
   "register_have_account": "Schon ein Konto?",
   "register_heading": "Konto erstellen",
   "register_label_display_name": "Anzeigename (optional)",

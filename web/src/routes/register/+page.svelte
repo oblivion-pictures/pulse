@@ -62,10 +62,16 @@
 
       await goto('/app');
     } catch (err) {
-      // Surface the structured 409 bodies the backend now sends:
+      // Surface the structured 409 bodies the backend sends:
       //   { detail: { error: "username_taken", suggestions: [...] } }
-      //   { detail: { error: "email_taken" } }
+      //   { detail: { error: "email_taken" } }   (nur Server vor dem 24.10.2026)
       // Everything else falls back to the generic message.
+      //
+      // Seit dem Security-Scan 24.10.2026 antwortet der Server auf JEDE
+      // Kollision — Benutzername oder E-Mail — mit „username_taken“: welche der
+      // beiden belegt ist, verrät die Registrierung damit nicht mehr. Der
+      // Text nennt deshalb beide, und die Vorschläge sind nur Alternativen
+      // zum gewählten Namen, keine Zusage, dass es am Namen lag.
       if (err instanceof ApiError && err.status === 409) {
         const body = err.body as { detail?: { error?: string; suggestions?: string[] } } | null;
         const d = body?.detail;
