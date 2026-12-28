@@ -72,6 +72,7 @@ from dcc_chat_gateway.routes import (
     private_gruppen_verwaltung,
     public_community,
     public_community_preview,
+    rangfolge,
     reactions,
     reports,
     role_members,
@@ -134,6 +135,7 @@ router.include_router(invites.router)
 router.include_router(invite_public.router)
 router.include_router(public_community.router)
 router.include_router(public_community_preview.router)
+router.include_router(rangfolge.router)
 router.include_router(roles.router)
 router.include_router(role_members.router)
 router.include_router(server_info.router)
