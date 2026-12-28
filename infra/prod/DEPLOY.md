@@ -112,8 +112,8 @@ sudo ufw allow from 172.16.0.0/12 to any port 9997 proto tcp   # MediaMTX API
 #    below. On hosts migrated from the old setup, CLOSE them:
 sudo ufw delete allow 8888/tcp 2>/dev/null || true
 sudo ufw delete allow 8889/tcp 2>/dev/null || true
-sudo ufw allow from 10.0.0.0/8 to any port 8888 proto tcp   # MediaMTX HLS (off, defense in depth)
-sudo ufw allow from 10.0.0.0/8 to any port 8889 proto tcp   # MediaMTX WHEP handshake via nginx
+sudo ufw allow from 172.16.0.0/12 to any port 8888 proto tcp  # MediaMTX HLS (off, defense in depth)
+sudo ufw allow from 172.16.0.0/12 to any port 8889 proto tcp  # MediaMTX WHEP handshake via nginx
 
 # 4. pull + start (must run from infra/prod/ so docker compose finds .env)
 cd ~/pulse/infra/prod

@@ -28,8 +28,10 @@
 # 'unsafe-inline'. Wer diese Datei ohne den Templating-Schritt deployed,
 # fällt auf die Repo-Fassung zurück (Stand vor dem Security-Scan 2026-09-18).
 # pulse: in frame-src: der Knopf der Einladungsseite startet die Desktop-App über ein verstecktes iframe (pulse://invite?…).
+# form-action 'self' (Sicherheits-Scan 2026-12-28): default-src deckt Formularziele nicht, ein eingeschleustes
+# Formular hätte Daten an einen Dritten schicken können. Kein Formular der App zielt nach aussen.
 # Gleichlauf mit infra/self-host/s6/etc/caddy/Caddyfile.template und web/vite.config.ts.
-add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com https://www.youtube-nocookie.com https://embed.twitch.tv; frame-src 'self' pulse: https://www.youtube.com https://www.youtube-nocookie.com https://player.twitch.tv https://embed.twitch.tv; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ws: wss: https: stun: turn:; font-src 'self' data:; media-src 'self' blob: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com https://www.youtube-nocookie.com https://embed.twitch.tv; frame-src 'self' pulse: https://www.youtube.com https://www.youtube-nocookie.com https://player.twitch.tv https://embed.twitch.tv; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ws: wss: https: stun: turn:; font-src 'self' data:; media-src 'self' blob: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
 add_header X-Frame-Options DENY always;
