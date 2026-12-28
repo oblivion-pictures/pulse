@@ -181,9 +181,10 @@ async def _resolve_channel_permissions(channel_id: str, bearer: str) -> int:
 
 
 async def _require_target_in_guild(channel_id: str, user_id: str, bearer: str) -> None:
-    """Ensure the target ``user_id`` is a member of ``channel_id``'s guild —
-    shared by the admin endpoints (voice-override / voice-disconnect) so an
-    admin can't operate on users outside their guild."""
+    """Ensure the target ``user_id`` is a member of ``channel_id``'s guild AND
+    sits below the caller by role hierarchy — shared by the admin endpoints
+    (voice-override / voice-disconnect) so an admin can't operate on users
+    outside their guild or above themselves (Sicherheits-Scan 2026-12-28)."""
     _chat_gateway_enforced()
     try:
         channel_resp = await voice_routes._chat_gateway_request(
@@ -213,6 +214,27 @@ async def _require_target_in_guild(channel_id: str, user_id: str, bearer: str) -
                 detail="user is not a member of this guild",
             )
         if member_resp.status_code >= 400:
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                detail="membership check unavailable",
+            )
+        # Rangfolge: MUTE_MEMBERS/MOVE_MEMBERS allein liessen einen Moderator
+        # auch an Gleich- und Höhergestellte. chat-gateway entscheidet, hier
+        # gibt es keine Rollen; jede nicht erwartete Antwort sperrt.
+        rang_resp = await voice_routes._chat_gateway_request(
+            "GET", f"/guilds/{guild_id}/members/{user_id}/rangfolge", bearer=bearer
+        )
+        if rang_resp.status_code == 403:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                detail="target is not below you in the role hierarchy",
+            )
+        if rang_resp.status_code == 404:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail="user is not a member of this guild",
+            )
+        if rang_resp.status_code != 204:
             raise HTTPException(
                 status.HTTP_502_BAD_GATEWAY,
                 detail="membership check unavailable",

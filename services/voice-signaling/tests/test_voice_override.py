@@ -37,12 +37,15 @@ _PERM_DEAFEN_MEMBERS = 1 << 35
 _PERM_MOVE_MEMBERS = 1 << 36
 
 
-def _make_voice_channel_mock(perms_bf: int):
+def _make_voice_channel_mock(perms_bf: int, rangfolge: int = 204):
     """chat-gateway mock that answers the membership + permissions
-    lookup the routes make."""
+    lookup the routes make. ``rangfolge`` is the status of the hierarchy
+    pre-check (204 = caller outranks the target)."""
     async def _mock(method, path, *, bearer):
         if path.endswith("/permissions/me"):
             return httpx.Response(200, json={"permissions": str(perms_bf)})
+        if path.endswith("/rangfolge"):
+            return httpx.Response(rangfolge)
         return httpx.Response(
             200, json={"id": "987654321", "guild_id": "1", "type": 1}
         )
@@ -199,6 +202,33 @@ async def test_mute_persists_in_redis_and_publishes_event(
     }
     await pubsub.unsubscribe("voice:events")
     await pubsub.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("angefragt, erwartet", [(403, 403), (404, 404), (500, 502), (200, 502)])
+async def test_mute_verlangt_die_rangfolge(
+    app_with_redis, auth_signer, monkeypatch, angefragt, erwartet
+):
+    """Sicherheits-Scan 2026-12-28: MUTE_MEMBERS allein reichte, um ein
+    gleich- oder höher gestelltes Ziel stummzuschalten. Sagt chat-gateway
+    nicht ausdrücklich 204, passiert nichts — auch nicht bei einer
+    unerwarteten Antwort (etwa einem alten chat-gateway ohne die Route)."""
+    client, redis = app_with_redis
+    monkeypatch.setattr(
+        voice_routes.get_settings(), "chat_gateway_url", "http://chat-gateway.test"
+    )
+    monkeypatch.setattr(
+        voice_routes, "_chat_gateway_request",
+        _make_voice_channel_mock(_PERM_CONNECT | _PERM_MUTE_MEMBERS, rangfolge=angefragt),
+    )
+    access = auth_signer.issue_access(42, "alice")
+    r = await client.put(
+        "/channels/987654321/members/99/voice-override",
+        json={"mute": True},
+        headers=auth(access),
+    )
+    assert r.status_code == erwartet, r.text
+    assert await redis.get("voice:override:channel-987654321:user-99") is None
 
 
 @pytest.mark.asyncio
