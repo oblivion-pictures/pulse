@@ -152,3 +152,19 @@ async def test_empty_ids_returns_empty(client, _auth_signer):
     r = await client.get("/users", params={"ids": "abc,,"}, headers=_auth(token))
     assert r.status_code == 200
     assert r.json() == []
+
+
+@pytest.mark.asyncio
+async def test_users_aufloesen_je_nutzer_gebremst(client, _auth_signer):
+    """Sicherheits-Scan 2026-12-28: ohne Bremse ließ sich die Kontoliste der
+    Instanz Kennung für Kennung durchgehen und der Lookup hämmern. Nach 300
+    Abrufen je Minute und Nutzer: 429."""
+    token = _auth_signer.issue_access(424242, "user424242")
+    h = _auth(token)
+    for i in range(300):
+        r = await client.get(f"/users?ids={900000 + i}", headers=h)
+        assert r.status_code == 200, r.text
+
+    r = await client.get("/users?ids=999999", headers=h)
+    assert r.status_code == 429
+    assert r.json()["detail"] == "rate limit exceeded"

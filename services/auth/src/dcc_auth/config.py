@@ -130,6 +130,10 @@ class Settings(BaseSettings):
     # Deckel dämpft nur den.blinden Loop.
     rate_limit_token_confirm: str = "30/minute"
     rate_limit_email_verify_send: str = "2/minute"
+    # Token-Erneuerung (Sicherheits-Scan 2026-12-28): anonym, eine Zeile je
+    # Aufruf. Weit bemessen — ein Klient erneuert stündlich, ein Büro hinter
+    # NAT teilt sich eine Adresse.
+    rate_limit_refresh: str = "120/minute"
     rate_limit_login_totp: str = "20/minute"
     rate_limit_totp_verify_setup: str = "10/minute"
     rate_limit_totp_setup: str = "10/minute"
@@ -368,6 +372,7 @@ class Settings(BaseSettings):
         "rate_limit_webauthn_login",
         "rate_limit_account_delete",
         "rate_limit_username_change",
+        "rate_limit_refresh",
         "rate_limit_user_search",
         "rate_limit_bootstrap_mint",
         "rate_limit_bootstrap_redeem",
